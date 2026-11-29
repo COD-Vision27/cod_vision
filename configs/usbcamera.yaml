@@ -1,0 +1,7 @@
+# Device-specific ranges must be measured before using these example values.
+image_width: 1280
+image_height: 720
+usb_frame_rate: 60
+usb_exposure: 20
+usb_gamma: 100
+usb_gain: 4

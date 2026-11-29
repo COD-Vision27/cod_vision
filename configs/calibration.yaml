@@ -1,0 +1,26 @@
+pattern_cols: 10
+pattern_rows: 7
+center_distance_mm: 40
+
+R_gimbal2imubody: [1, 0, 0, 0, 1, 0,  0, 0, 1]
+
+camera_name: "hikrobot"
+exposure_ms: 3
+gain: 10.0
+vid_pid: "2bdf:0001"
+
+
+# Select the controller protocol before collecting paired poses.
+gimbal_protocol: uart44
+imu_timeout_ms: 3000
+imu_wait_ms: 100
+imu_max_age_ms: 200
+serial_imu:
+  protocol: uart44
+  port: /dev/serial/by-id/REPLACE_WITH_ACTUAL_CONTROLLER
+  baudrate: 921600
+  angle_unit: degrees
+  velocity_unit: degrees
+  tx:
+    protocol: sp44
+    angle_unit: degrees
