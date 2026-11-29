@@ -2,7 +2,7 @@
   "schema": "sp_planner_source_manifest_v1",
   "files": {
     ".clang-format": "fe6e2562e8d406ab118df477d29fb99a8ffce243f5e36eb2dbec6007d71c5a11",
-    ".gitignore": "e1974dbf38a91bf3cd04354fb94d68c2fb9fb54ce7a24c62708c217191368eb3",
+    ".gitignore": "df4f333a5ff5b8874782569603902bb519b7d2a5bdcbbe3c7f9db95da1b9d9d4",
     "CALIBRATION_GUIDE.md": "b12bd91411ebf6dee69ced2d1f507f594cfc9c0e8c9cad0ae90738b2c98403c5",
     "CAMERA_GUIDE.md": "52b9963d19849467c7cb246d65b9dab72bcd17390e37bf815302e01da395e54b",
     "CMakeLists.txt": "d4a76077c4800c18c10db28417cfbff6c9ae76ae9710643b21b3681de311f645",

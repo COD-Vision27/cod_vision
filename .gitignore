@@ -25,3 +25,8 @@ __pycache__/
 *.pem
 *.key
 .DS_Store
+.venv/
+artifacts/
+.agents/
+.aws/
+.codex/
