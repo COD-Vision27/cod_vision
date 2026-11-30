@@ -6,20 +6,32 @@
 
 ---
 
-## 一、远程小主机 `git clone` 一键部署
+## 一、双套发布版本与远程小主机一键部署
 
-在车载 Ubuntu 24.04 x86_64 小主机上直接克隆本分支并执行自举脚本即可完成环境发现、编译、6 项自动化自检与本地配置初始化：
+本仓库面向车载小主机提供两套严格对齐的发行版，请按目标主机环境选用（完整说明见 [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md)）：
+
+- **第 1 套：源码自行编译版（分支 `final` / Tag `v1.0.0-final-source`）** — 适用所有 Linux 平台与 `x86_64` / `aarch64` 架构：
 
 ```bash
 git clone -b final https://github.com/COD-Vision27/cod_vision.git
 cd cod_vision
 
-# 一键编译、6项自检并自动扫描当前串口/相机生成 configs/standard3.local.yaml
+# 一键编译、7项 CTest 自检并自动扫描当前串口/相机生成 configs/standard3.local.yaml
 # （首次裸机部署可附加 --install-apt --setup-udev 自动配置系统库与相机/串口 USB 权限）
 ./scripts/bootstrap.sh
 ```
 
-> 所有实机程序统一通过 `./scripts/sp_run.sh <工具名>` 启动，脚本会自动切换根目录并导出海康 `/opt/MVS`（`MVCAM_COMMON_RUNENV`）与 OpenVINO 动态库路径，避免非交互式 SSH 或开机自启报错找不到相机。运行 `./scripts/sp_run.sh --list` 可随时查看完整工具箱列表。
+- **第 2 套：本系统同环境免编译可执行版（分支 `final-prebuilt-ubuntu24.04-x86_64` / Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64`）** — **仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）**，内含 28 个相对 RPATH 预编译可执行程序与 OpenVINO 2024.6 / 海康 MVS / 迈德威视内置运行时（目标机无需安装编译器、OpenVINO 或 MVS）：
+
+```bash
+git clone -b final-prebuilt-ubuntu24.04-x86_64 --depth=1 https://github.com/COD-Vision27/cod_vision.git
+cd cod_vision
+
+# 补齐 Ubuntu 24.04 系统基础运行库（若裸机首次使用）并执行免编译自举校验
+./scripts/bootstrap.sh --use-prebuilt --setup-udev
+```
+
+> 所有实机程序统一通过 `./scripts/sp_run.sh <工具名>` 启动，脚本会自动切换根目录并导出海康 `/opt/MVS`（`MVCAM_COMMON_RUNENV`）或内置 `bundled_runtime/` 与 OpenVINO 动态库路径，避免非交互式 SSH 或开机自启报错找不到相机。运行 `./scripts/sp_run.sh --list` 可随时查看完整工具箱列表。
 
 ---
 
@@ -94,6 +106,6 @@ cd cod_vision
 - `io/`：海康/迈德威视工业相机驱动与 44 字节 `Gimbal` 串口通信（`uart44` / `quaternion44`）
 - `calibration/` & `tests/`：C++ 标定工具集与串口/几何/延迟自动化测试
 - `configs/`：算法与设备配置模板（实车参数请保存在已忽略的 `configs/*.local.yaml` 中，切勿提交私人设备号或日志）
-- `scripts/`：一键自举编译（`bootstrap.sh`）、双项自检（`self_check.sh`）、统一运行器（`sp_run.sh`）与远程推送（`deploy_remote.sh`）
+- `scripts/`：一键自举编译（`bootstrap.sh` / `bootstrap_target.sh`）、双项自检（`self_check.sh`）、统一运行器（`sp_run.sh`）、远程推送（`deploy_remote.sh`）与双版本打包（`package_release.sh`）
 
-进一步参数细节见：[开发与构建指南](DEVELOPMENT_GUIDE.md) · [44字节串口通信协议](SERIAL_IMU_GUIDE.md) · [工业相机指南](CAMERA_GUIDE.md) · [相机与手眼标定指南](CALIBRATION_GUIDE.md) · [Planner/TinyMPC 算法详解](PLANNER_DEVELOPMENT_GUIDE.md) · [配置字段说明](configs/README.md)。
+进一步架构与参数细节见：[核心主逻辑与算法详解](MAIN_LOGIC.md) · [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md) · [44字节串口通信协议](SERIAL_IMU_GUIDE.md) · [工业相机指南](CAMERA_GUIDE.md) · [相机与手眼标定指南](CALIBRATION_GUIDE.md) · [Planner/TinyMPC 算法详解](PLANNER_DEVELOPMENT_GUIDE.md) · [配置字段说明](configs/README.md)。

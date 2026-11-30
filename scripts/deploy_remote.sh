@@ -11,10 +11,9 @@
 set -euo pipefail
 
 SP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REPO_ROOT="$(cd "${SP_ROOT}/.." && pwd)"
 
 REMOTE_HOST=""
-TARGET_DIR="~/2027RM/sp_vision_25"
+TARGET_DIR="~/cod_vision"
 BUNDLE_PATH=""
 WITH_RUNTIME=0
 USE_PREBUILT=0
@@ -27,16 +26,16 @@ DRY_RUN=0
 print_usage() {
   cat <<'EOF'
 Usage:
-  ./sp_vision_25/scripts/deploy_remote.sh <user@host> [target_dir=~/2027RM/sp_vision_25] [options]
+  ./scripts/deploy_remote.sh <user@host> [target_dir='~/cod_vision'] [options]
 
-Push sp_vision_25 to any remote Linux host over SSH and run bootstrap_target.sh.
+Push cod_vision (sp_vision) to any remote Linux host over SSH and run bootstrap_target.sh.
 Connection targets are strictly passed via CLI (zero hardcoded host/IP/account).
 Remote configs/*.local.yaml, logs/, and records*/ are always preserved.
 
 Options:
   -h, --help              Show this help message and exit
-  --bundle=<tar.gz>       Upload an existing portable/offline bundle archive
-  --with-runtime          Build & upload the offline bundle (includes prebuilt + OpenVINO/MVS runtime)
+  --bundle=<tar.gz>       Upload an existing source or prebuilt release archive
+  --with-runtime          Build & upload the prebuilt Ubuntu 24.04 x86_64 bundle (with OpenVINO/MVS runtime)
   --use-prebuilt          Pass --use-prebuilt to remote bootstrap_target.sh (implies --with-runtime if no --bundle)
   --setup-udev            Pass --setup-udev to remote bootstrap_target.sh
   --skip-tests            Pass --skip-tests to remote bootstrap_target.sh
@@ -176,12 +175,12 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[deploy_remote][DRY-RUN] Target dir  : ${TARGET_DIR}"
   if [[ -n "$BUNDLE_PATH" ]]; then
     echo "[deploy_remote][DRY-RUN] Archive src : ${BUNDLE_PATH}"
-  elif [[ -f "${REPO_ROOT}/tools/package_sp_vision_25.py" ]]; then
-    PKG_FLAG=""
-    [[ "$WITH_RUNTIME" -eq 1 ]] && PKG_FLAG=" --with-runtime"
-    echo "[deploy_remote][DRY-RUN] Local pack  : python3 ${REPO_ROOT}/tools/package_sp_vision_25.py --output-dir <tmp>${PKG_FLAG}"
+  elif [[ -f "${SP_ROOT}/tools/package_release.py" ]]; then
+    PKG_MODE="source"
+    [[ "$WITH_RUNTIME" -eq 1 ]] && PKG_MODE="prebuilt"
+    echo "[deploy_remote][DRY-RUN] Local pack  : python3 ${SP_ROOT}/tools/package_release.py --mode=${PKG_MODE} --output-dir <tmp>"
   else
-    echo "[deploy_remote][DRY-RUN] Stream tar  : tar -czf - --exclude='build*' --exclude='logs' --exclude='imgs' --exclude='records*' --exclude='*.local.*' -C ${REPO_ROOT} sp_vision_25"
+    echo "[deploy_remote][DRY-RUN] Stream tar  : tar -czf - --exclude='build*' --exclude='logs' --exclude='imgs' --exclude='records*' --exclude='*.local.*' --exclude='.venv' --exclude='artifacts' -C $(dirname "${SP_ROOT}") $(basename "${SP_ROOT}")"
   fi
   echo "[deploy_remote][DRY-RUN] Remote exec : ssh ${SSH_ARGS[*]:-} ${REMOTE_HOST} '${REMOTE_CMD}'"
   exit 0
@@ -202,16 +201,16 @@ if [[ -n "$BUNDLE_PATH" ]]; then
     exit 1
   fi
   ARCHIVE_TO_SEND="$BUNDLE_PATH"
-elif [[ -f "${REPO_ROOT}/tools/package_sp_vision_25.py" ]]; then
+elif [[ -f "${SP_ROOT}/tools/package_release.py" ]]; then
   TMP_PACK_DIR="$(mktemp -d)"
   if [[ "$WITH_RUNTIME" -eq 1 ]]; then
-    echo "==> [deploy_remote] Building offline runtime bundle via package_sp_vision_25.py..."
-    python3 "${REPO_ROOT}/tools/package_sp_vision_25.py" --output-dir "$TMP_PACK_DIR" --with-runtime
-    ARCHIVE_TO_SEND="$(ls -1 "${TMP_PACK_DIR}"/sp_vision_25-ubuntu24.04-x86_64-offline-*.tar.gz | head -n 1)"
+    echo "==> [deploy_remote] Building prebuilt Ubuntu 24.04 x86_64 bundle via package_release.py..."
+    python3 "${SP_ROOT}/tools/package_release.py" --mode=prebuilt --output-dir "$TMP_PACK_DIR"
+    ARCHIVE_TO_SEND="$(ls -1 "${TMP_PACK_DIR}"/cod_vision-final-prebuilt-ubuntu24.04-x86_64-*.tar.gz | head -n 1)"
   else
-    echo "==> [deploy_remote] Building clean portable bundle via package_sp_vision_25.py..."
-    python3 "${REPO_ROOT}/tools/package_sp_vision_25.py" --output-dir "$TMP_PACK_DIR"
-    ARCHIVE_TO_SEND="$(ls -1 "${TMP_PACK_DIR}"/sp_vision_25-portable-*.tar.gz | head -n 1)"
+    echo "==> [deploy_remote] Building clean source release bundle via package_release.py..."
+    python3 "${SP_ROOT}/tools/package_release.py" --mode=source --output-dir "$TMP_PACK_DIR"
+    ARCHIVE_TO_SEND="$(ls -1 "${TMP_PACK_DIR}"/cod_vision-final-source-*.tar.gz | head -n 1)"
   fi
 fi
 
@@ -229,6 +228,12 @@ else
     --exclude='records*' \
     --exclude='*.local.*' \
     --exclude='.git' \
+    --exclude='.venv' \
+    --exclude='artifacts' \
+    --exclude='MvSdkLog' \
+    --exclude='testvideos' \
+    --exclude='Camera' \
+    --exclude='.local' \
     -C "$(dirname "$SP_ROOT")" "$(basename "$SP_ROOT")" \
     | ssh "${SSH_ARGS[@]}" "$REMOTE_HOST" "$REMOTE_CMD"
 fi

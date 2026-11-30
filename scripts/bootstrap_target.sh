@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# bootstrap_target.sh — 目标远程实机端 sp_vision_25 自举安装与自检脚本
+# bootstrap_target.sh — 目标实机端一键环境检查、编译、自检与本地配置初始化脚本
 #
 # 四阶段幂等流程：
 #   [1/4] 独立源码完整性校验（check_tuned_sources.py --standalone 核对受控文件 SHA-256）；
-#   [2/4] 自动发现 ABI=1 兼容的 OpenVINO CMake 目录与可选 Ceres（或校验离线预编译二进制）；
-#   [3/4] 执行 Release 编译（或 --use-prebuilt 免编译验证）并通过 sp_run.sh 跑通动态库检查与 CTest；
+#   [2/4] 自动发现 ABI=1 兼容的 OpenVINO CMake 目录与可选 Ceres（或校验免编译可执行版）；
+#   [3/4] 执行 Release 编译（或 --use-prebuilt 免编译验证）并通过 sp_run.sh 跑通动态库检查与 7 项 CTest；
 #   [4/4] 首次部署时扫描当前主机工业相机与串口，生成带推理调优参数的 configs/standard3.local.yaml
 #         （若目标机已存在该本地配置文件则严格保留原文件，绝不覆盖实车标定参数）。
 # ==============================================================================
@@ -27,15 +27,15 @@ print_usage() {
   cat <<'EOF'
 Usage: ./scripts/bootstrap_target.sh [options]
 
-Target-host bootstrapper for standalone sp_vision_25 deployment:
+Target-host bootstrapper for standalone cod_vision (sp_vision) deployment:
   1) Verifies standalone SHA-256 source integrity (check_tuned_sources.py --standalone)
   2) Discovers ABI-compatible OpenVINO & optional Ceres (or validates prebuilt binaries)
-  3) Builds Release executables & runs ldd + 5-item CTest suite via sp_run.sh
+  3) Builds Release executables & runs ldd + 7-item CTest suite via sp_run.sh
   4) Generates configs/standard3.local.yaml idempotently (never overwrites existing local config)
 
 Options:
   -h, --help              Show this help message and exit
-  --build-dir=<dir>       Build directory relative to sp_vision_25 or absolute (default: build)
+  --build-dir=<dir>       Build directory relative to project root or absolute (default: build)
   --jobs=<N>              Parallel build jobs (default: min(nproc, 8))
   --install-apt           Install Ubuntu C++/OpenCV/Eigen/Ceres/USB dependencies via apt
   --setup-udev            Install Hikrobot/MindVision USB udev rules & check dialout/plugdev groups
@@ -95,7 +95,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-echo "==> [1/4] Verifying sp_vision_25 standalone file integrity..."
+echo "==> [1/4] Verifying project standalone file integrity..."
 python3 "${SP_ROOT}/tools/check_tuned_sources.py" --standalone
 
 if [[ "$INSTALL_APT" -eq 1 ]]; then
@@ -205,7 +205,7 @@ if [[ "$USE_PREBUILT" -eq 1 ]]; then
       --no-gimbal --headless --duration=2 --save-snapshot="$SMOKE_PNG"
     rm -f "$SMOKE_PNG"
     trap - EXIT
-    echo "[bootstrap][PASS] All 5 prebuilt offline verification checks passed."
+    echo "[bootstrap][PASS] All 6 prebuilt offline verification checks passed."
   else
     echo "==> [3/4] Skipping prebuilt smoke tests (--skip-tests)."
   fi

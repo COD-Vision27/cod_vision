@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# sp_run.sh — sp_vision_25 统一运行环境包装启动器
+# sp_run.sh — cod_vision (sp_vision) 统一运行环境包装启动器
 #
 # 功能说明：
-#   1. 自动切换工作目录至 sp_vision_25 根目录，确保 YAML 内模型与标定相对路径始终生效；
+#   1. 自动切换工作目录至项目根目录，确保 YAML 内模型与标定相对路径始终生效；
 #   2. 自动探测系统 (/opt/MVS/lib) 或离线包内置 (bundled_runtime/mvs/lib) 的海康 MVS 运行时，
 #      导出 MVCAM_COMMON_RUNENV 与 LD_LIBRARY_PATH，解决非交互式 SSH 或自启动服务中调用
 #      MV_CC_EnumDevices 返回 0x80000006 找不到相机的问题；
 #   3. 自动探测系统 (/opt/intel/openvino*) 或离线包内置的 OpenVINO + TBB 动态库目录；
-#   4. 自动从 $SP_BIN_DIR、./build 或离线预编译目录 ./prebuilt/ubuntu24.04-x86_64 解析目标程序。
+#   4. 自动从 $SP_BIN_DIR、./build 或免编译预编译目录 ./prebuilt/ubuntu24.04-x86_64 解析目标程序。
 # ==============================================================================
 set -euo pipefail
 
@@ -25,8 +25,8 @@ Usage:
   ./scripts/sp_run.sh self_check [--live] [config.yaml]
   ./scripts/sp_run.sh <program_or_cmd> [args...]
 
-Unified runtime wrapper for sp_vision_25:
-  - Switches working directory to sp_vision_25 root so relative asset/config paths resolve.
+Unified runtime wrapper for cod_vision (sp_vision):
+  - Switches working directory to project root so relative asset/config paths resolve.
   - Auto-configures Hikrobot MVS (MVCAM_COMMON_RUNENV + LD_LIBRARY_PATH) and MindVision SDK.
   - Auto-discovers OpenVINO + TBB runtime libraries (system /opt/intel or bundled_runtime).
   - Resolves executables from $SP_BIN_DIR, ./build, or ./prebuilt/ubuntu24.04-x86_64.

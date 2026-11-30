@@ -81,5 +81,9 @@ if(SP_BUILD_HARDWARE)
     add_test(NAME gimbal_latency COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/tests/gimbal_latency_test.py $<TARGET_FILE:gimbal_test>)
     set_tests_properties(gimbal_latency PROPERTIES TIMEOUT 20)
+    add_test(NAME release_packager COMMAND ${Python3_EXECUTABLE}
+      -m unittest ${PROJECT_SOURCE_DIR}/tests/test_package_release.py)
+    set_tests_properties(release_packager PROPERTIES
+      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 30)
   endif()
 endif()
