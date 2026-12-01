@@ -178,7 +178,7 @@
     "tools/extended_kalman_filter.hpp": "f77603cfe239db8967d3b97706ec121f93e8700a77c05bc8811f277cc84b1c8a",
     "tools/img_tools.cpp": "721a15b393c477023d28351265750233fe07e3352923f052bf38d99ace29c486",
     "tools/img_tools.hpp": "cfc83da10cd13050f81b64da416d3054acd68d12179ffd683beae145452b22d8",
-    "tools/logger.cpp": "27aa2c122e126afc1e21c725df2963ffab00ff055b466b637b9509bf99a72512",
+    "tools/logger.cpp": "ec949a2a9148d74251cb0bf82a7e0545bd455278e5ae610bb3a8dd65b39e6267",
     "tools/logger.hpp": "e76dc1bf0b62a7acba11edb0169728fac11994f010db5c36f85f8bd06c8c2929",
     "tools/math_tools.cpp": "84c7c8bf436d44a28edb3cc1c1b4ba34602869a70fda7e5ce0ed4a4f7c0df3b6",
     "tools/math_tools.hpp": "ae6f1547040144dde4efe45724cef446532139d4bc7fcf6dd3fcd206ca4272dd",
