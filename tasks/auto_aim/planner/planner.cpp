@@ -57,6 +57,7 @@ Plan Planner::plan(Target target, double bullet_speed)
   double yaw0;
   Trajectory traj;
   try {
+    // 发射之后，最近目标的yaw
     yaw0 = aim(target, bullet_speed)(0);
     const auto impact_xyza = debug_xyza;
     traj = get_trajectory(target, yaw0, bullet_speed);
@@ -197,7 +198,7 @@ Trajectory Planner::get_trajectory(const Target & target, double yaw0, double bu
 
     auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
     auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);
-
+    //[yaw，yaw速度，pitch，pitch速度]
     traj.col(i) << tools::limit_rad(yaw_pitch(0) - yaw0), yaw_vel, yaw_pitch(1), pitch_vel;
 
     yaw_pitch_last = yaw_pitch;
