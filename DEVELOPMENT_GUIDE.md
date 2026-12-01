@@ -8,16 +8,16 @@
 
 ## 第 1 章：双套发行版说明与本系统标准环境基线
 
-本项目在 GitHub（`git@github.com:COD-Vision27/cod_vision.git`）分别维护源码发行版本和预编译发行版本，按您的目标机器系统环境选择：
+本项目在 GitHub（`git@github.com:COD-Vision27/cod_vision.git`）仅保留唯一纯净无仿真的实机主分支 `main`，并提供源码与同环境预编译两套发行形态：
 
-| 发行版本 | GitHub 分支与 Tag | 获取方式 | 包含内容 | 适用场景与系统约束 |
+| 发行版本 | 版本与归档标识 | 获取方式 | 包含内容 | 适用场景与系统约束 |
 |---|---|---|---|---|
-| **第 1 套：源码自行编译版** | 分支 `final`<br>Tag `v.0.2` | `git clone -b final https://github.com/COD-Vision27/cod_vision.git`<br>或下载 GitHub Tag `v.0.2` `.tar.gz`/`.zip` | 纯净 C++ 源码、OpenVINO 模型、标定/测试工具、脚本与文档（不含预编译二进制与外部 SDK 副本，~129 MiB） | **全平台/异构环境通用**：任何 Ubuntu、Debian 或 `aarch64` 工控机自行编译 |
-| **第 2 套：本系统同环境免编译可执行版** | 分支 `final-prebuilt-ubuntu24.04-x86_64`<br>Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` | `git clone -b final-prebuilt-ubuntu24.04-x86_64 --depth=1 ...`<br>或下载 GitHub Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` `.tar.gz` | 第 1 套全部内容 + 28 个相对 `$ORIGIN` RPATH 预编译 ELF（`prebuilt/ubuntu24.04-x86_64/`）+ 内置 OpenVINO 2024.6 / oneTBB / 海康 MVS 4.8.1.2 运行时（`bundled_runtime/`）+ `RUNTIME_ENVIRONMENT.md` + `BUILD_METADATA.json` | **免编译、免装 OpenVINO 与 MVS 开箱即用**：**仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）** |
+| **第 1 套：源码自行编译版** | 唯一主分支 `main`<br>Tag `v.0.2` | `git clone https://github.com/COD-Vision27/cod_vision.git`<br>或执行 `./scripts/package_release.sh --mode=source` | 纯净 C++ 源码、OpenVINO 模型、标定/测试工具、脚本与文档（不含仿真器、预编译二进制与外部 SDK 副本） | **全平台/异构环境通用**：任何 Ubuntu、Debian 或 `aarch64` 工控机克隆后自行编译 |
+| **第 2 套：本系统同环境免编译可执行版** | 发布包 `cod_vision-*-prebuilt-ubuntu24.04-x86_64-*.tar.gz`<br>历史 Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` | 执行 `./scripts/package_release.sh --mode=prebuilt` 产包<br>或 `./scripts/deploy_remote.sh <user@host> '~/cod_vision' --use-prebuilt` | 第 1 套全部内容 + 28 个相对 `$ORIGIN` RPATH 预编译 ELF（`prebuilt/ubuntu24.04-x86_64/`）+ 内置 OpenVINO 2024.6 / oneTBB / 海康 MVS 4.8.1.2 运行时（`bundled_runtime/`）+ `RUNTIME_ENVIRONMENT.md` + `BUILD_METADATA.json` | **免编译、免装 OpenVINO 与 MVS 开箱即用**：**仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）** |
 
 ### 1.1 构建宿主机标准环境基线（免编译版适用边界）
 
-> **重要限制声明**：第 2 套免编译完全可执行版（`final-prebuilt-ubuntu24.04-x86_64`）内的 28 个预编译程序及内嵌 OpenVINO C++ Runtime 均链接并构建于下列**宿主机精确环境**；跨大版本系统（如 Ubuntu 20.04/22.04）或非 `x86_64`（如 `aarch64`）主机请勿直接使用预编译二进制，请拉取 `final` 分支自行编译。
+> **重要限制声明**：第 2 套免编译完全可执行版内的 28 个预编译程序及内嵌 OpenVINO C++ Runtime 均链接并构建于下列**宿主机精确环境**；跨大版本系统（如 Ubuntu 20.04/22.04）或非 `x86_64`（如 `aarch64`）主机请勿直接使用预编译二进制，请直接克隆 `main` 分支自行编译。
 
 | 类别 | 组件 | 本机标准版本基线 | 说明 |
 |---|---|---|---|
@@ -86,7 +86,7 @@ sudo apt-get update && sudo apt-get install -y \
 ### 2.3 方式一：一键自举编译与全套自检（推荐）
 
 ```bash
-git clone -b final https://github.com/COD-Vision27/cod_vision.git
+git clone https://github.com/COD-Vision27/cod_vision.git
 cd cod_vision
 
 # 自动校验源码 SHA-256 -> 发现 OpenVINO/Ceres -> Release 编译 -> 动态库与 CTest -> 初始化 configs/standard3.local.yaml

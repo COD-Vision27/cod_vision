@@ -1,12 +1,12 @@
 # RoboMaster 实机视觉自瞄最终执行仓库（纯实机版）
 
-本分支（`final`）为面向车载小主机直接克隆部署的**纯实机最终执行版本**（不含任何图形仿真器、离线训练或冗余外部包装模块）。核心视觉与控制主链路基于同济 [TongjiSuperPower/sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25)（保留 [LICENSE](LICENSE)）重构收敛为：
+本仓库（`main` 唯一主分支）为面向车载小主机直接克隆部署的**纯实机最终执行版本**（不含任何图形仿真器、离线训练或冗余外部包装模块）。核心视觉与控制主链路基于同济 [TongjiSuperPower/sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25)（保留 [LICENSE](LICENSE)）重构收敛为：
 
 **工业相机采集 → OpenVINO YOLO 检测 → Solver/PnP 空间解算 → Tracker 11维整车 EKF → Planner 双轴受约束 TinyMPC → 44字节云台串口通信 (`uart44` / `quaternion44`)**
 
 ---
 
-## final v.0.2 工具更新
+## v.0.2 工具更新
 
 `split_video` 按起止帧裁剪视频和配套文本，起止下标均包含在输出中。交互运行时逐帧预览，批处理可加 `--no-preview`。例如，下面的命令从 `sample.avi` 和 `sample.txt` 取出第 0 帧，并生成 `clip.avi` 和 `clip.txt`。
 
@@ -14,16 +14,16 @@
 ./build/split_video sample --start-index=0 --end-index=0 --output-path=clip --no-preview
 ```
 
-本次更新还包括独立进程日志、源码快照校验和导出目录保护。下方预编译版本有独立的历史标签。
+本次更新还包括独立进程日志、源码快照校验和导出目录保护。
 
-## 一、双套发布版本与远程小主机一键部署
+## 一、远程小主机一键克隆部署与双套发行包
 
-本仓库面向车载小主机提供源码与预编译两套发行版，请按目标主机环境选用（完整说明见 [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md)）：
+本仓库默认主分支 `main` 即为纯净实机源码版，同时支持通过打包脚本生成本系统同构免编译发行包（完整说明见 [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md)）：
 
-- **第 1 套：源码自行编译版（分支 `final` / Tag `v.0.2`）** — 适用所有 Linux 平台与 `x86_64` / `aarch64` 架构：
+- **方式 1：直接克隆 `main` 分支自行编译（推荐，通用全部 Linux 平台）**：
 
 ```bash
-git clone -b final https://github.com/COD-Vision27/cod_vision.git
+git clone https://github.com/COD-Vision27/cod_vision.git
 cd cod_vision
 
 # 一键编译、CTest 自检并自动扫描当前串口/相机生成 configs/standard3.local.yaml
@@ -31,13 +31,10 @@ cd cod_vision
 ./scripts/bootstrap.sh
 ```
 
-- **第 2 套：本系统同环境免编译可执行版（分支 `final-prebuilt-ubuntu24.04-x86_64` / Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64`）** — **仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）**，内含 28 个相对 RPATH 预编译可执行程序与 OpenVINO 2024.6 / 海康 MVS / 迈德威视内置运行时（目标机无需安装编译器、OpenVINO 或 MVS）：
+- **方式 2：使用本系统同环境免编译可执行发行包** — **仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）**，可在开发机通过 `./scripts/package_release.sh --mode=prebuilt`（或一键远程推送 `./scripts/deploy_remote.sh <user@host> '~/cod_vision' --use-prebuilt`）分发，内含 28 个相对 RPATH 预编译可执行程序与 OpenVINO 2024.6 / 海康 MVS / 迈德威视内置运行时（目标机无需安装编译器、OpenVINO 或 MVS）：
 
 ```bash
-git clone -b final-prebuilt-ubuntu24.04-x86_64 --depth=1 https://github.com/COD-Vision27/cod_vision.git
-cd cod_vision
-
-# 补齐 Ubuntu 24.04 系统基础运行库（若裸机首次使用）并执行免编译自举校验
+# 解压免编译发行包后（或从 GitHub Tag v1.0.0-final-prebuilt-ubuntu24.04-x86_64 下载解压）：
 ./scripts/bootstrap.sh --use-prebuilt --setup-udev
 ```
 
