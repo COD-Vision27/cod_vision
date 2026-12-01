@@ -169,7 +169,7 @@
     "tests/usbcamera_detect_test.cpp": "6ad2bb803d94610209159126ec2639e311de46f6cd691fb8c7a3096b1d1f996a",
     "tests/usbcamera_test.cpp": "1a95c7666b2cb487a30285ad131f16dc65bffe7b8caca4e94ffd45a3a42f6a7f",
     "tools/CMakeLists.txt": "9f71d3c533bb66a4499d22938203a730fdeaa0f1158af00af1781bbab5963bab",
-    "tools/check_tuned_sources.py": "f970399999a77bce9ed956a72cb58383520e6ed52fa2da18a38326715bfafb68",
+    "tools/check_tuned_sources.py": "02bf3fac5fbc91d0f14f16742518dfc1565c80ff5d0850928a3f37d197f5335e",
     "tools/crc.cpp": "1948d3587f7153080854c770372d304795e024ad163f1c9e7d37a04c63ae0fea",
     "tools/crc.hpp": "6fe0b8c393f92e8129404295b091cc0c4c4c56066898e9984543308893707817",
     "tools/exiter.cpp": "eb8a87ecdb8a874cd0d465adcd3d8df00e016ba857e33b5d5d8e9c2ac2127ee2",

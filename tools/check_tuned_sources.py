@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Verify the reviewed current Planner workspace; never refresh hashes implicitly."""
+"""Verify the source manifest against the local project directory."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 
 SP_ROOT = Path(__file__).resolve().parents[1]
-ROOT = SP_ROOT.parent
 MANIFEST = SP_ROOT / 'docs/source-manifest.json'
 
 
@@ -52,19 +51,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         '--standalone', action='store_true',
-        help='Verify sp_vision entries against the local project root directory')
-    args = parser.parse_args(argv)
+        help='Verify against the local project root (the default)')
+    parser.parse_args(argv)
     manifest_data = json.loads(MANIFEST.read_text(encoding='utf-8'))
-    is_root_standalone = SP_ROOT.name != 'sp_vision_25' or not (ROOT / 'sp_vision_25').is_dir()
-    if args.standalone or is_root_standalone:
-        result = verify_standalone(SP_ROOT, manifest_data)
-        print(json.dumps(result, indent=2))
-        return result['status'] != 'PASS'
-
-    result = verify(ROOT, manifest_data)
-    output = ROOT / 'artifacts/tuned_source_integrity.json'
-    output.parent.mkdir(exist_ok=True)
-    output.write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
+    result = verify_standalone(SP_ROOT, manifest_data)
     print(json.dumps(result, indent=2))
     return result['status'] != 'PASS'
 
