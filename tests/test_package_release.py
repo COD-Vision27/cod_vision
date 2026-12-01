@@ -1,13 +1,23 @@
 """Unit tests for dual-edition release packager, privacy/size gates, and script CLI behavior."""
+from contextlib import contextmanager
+import hashlib
 import importlib.util
 import json
+import multiprocessing
 from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def git(repo, *args):
+    return subprocess.check_output(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                                    *args], cwd=repo, text=True).strip()
+
 
 pkg_spec = importlib.util.spec_from_file_location(
     'package_release', ROOT / 'tools/package_release.py'
@@ -129,16 +139,183 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertEqual(members['cod_vision-test/scripts/sp_run.sh'].mode, 0o755)
                 self.assertTrue(members['cod_vision-test/bundled_runtime/mvs/lib/64/libDemo.so'].issym())
 
-            # Export to a simulated git worktree with a .git pointer file + stale file
+            self.assertEqual(sha1, hashlib.sha256(tar1.read_bytes()).hexdigest())
+            self.assertEqual(tar1.with_name('a.tar.gz.sha256').read_text(), f'{sha1}  a.tar.gz\n')
+            seed = tmp_path / 'seed'
+            seed.mkdir()
+            git(seed, 'init', '-q')
+            (seed / 'stale.txt').write_text('old')
+            git(seed, 'add', 'stale.txt')
+            git(seed, 'commit', '-qm', 'initial')
             wt = tmp_path / 'worktree'
-            wt.mkdir()
-            (wt / '.git').write_text('gitdir: /tmp/fake.git\n', encoding='utf-8')
-            (wt / 'stale.txt').write_text('old', encoding='utf-8')
+            git(seed, 'worktree', 'add', '-q', '--detach', str(wt))
+            git_pointer = (wt / '.git').read_bytes()
+            with self.assertRaises(FileNotFoundError):
+                pkg.export_entries_to_dir([{'kind': 'file', 'relpath': 'missing',
+                                            'path': tmp_path / 'missing'}], wt)
+            self.assertEqual((wt / 'stale.txt').read_text(), 'old')
             pkg.export_entries_to_dir(entries, wt)
+            self.assertEqual((wt / '.git').read_bytes(), git_pointer)
             self.assertTrue((wt / '.git').is_file())
             self.assertFalse((wt / 'stale.txt').exists())
             self.assertTrue((wt / 'scripts/sp_run.sh').is_file())
             self.assertTrue((wt / 'bundled_runtime/mvs/lib/64/libDemo.so').is_symlink())
+
+    def test_export_refuses_source_overlap_and_preserves_drafts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'source'
+            root.mkdir()
+            source = root / 'draft.txt'
+            source.write_text('original draft')
+            entries = [{'kind': 'file', 'relpath': 'draft.txt', 'path': source}]
+            with patch.object(pkg, 'ROOT', root):
+                for dest in (root, root.parent, root / 'nested'):
+                    with self.subTest(dest=dest), self.assertRaises(ValueError):
+                        pkg.export_entries_to_dir(entries, dest)
+            self.assertEqual(source.read_text(), 'original draft')
+            target = root.parent / 'published'
+            pkg.export_entries_to_dir(entries, target)
+            self.assertEqual((target / 'draft.txt').read_text(), 'original draft')
+            with self.assertRaisesRegex(ValueError, 'empty directory'):
+                pkg.export_entries_to_dir(entries, target)
+            git(target, 'init', '-q')
+            with self.assertRaisesRegex(ValueError, 'local changes'):
+                pkg.export_entries_to_dir(entries, target)
+
+    def test_export_restores_clean_worktree_if_installation_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'checkout'
+            target.mkdir()
+            git(target, 'init', '-q')
+            (target / 'old').write_text('keep this')
+            git(target, 'add', 'old')
+            git(target, 'commit', '-qm', 'fixture')
+            rename = Path.rename
+
+            def fail_second_install(path, destination):
+                if path.name == 'b' and destination == target / 'b':
+                    raise OSError('temporary write failure')
+                return rename(path, destination)
+
+            entries = [{'kind': 'bytes', 'relpath': name, 'data': b'new'} for name in ('a', 'b')]
+            with patch.object(Path, 'rename', fail_second_install), self.assertRaises(OSError):
+                pkg.export_entries_to_dir(entries, target)
+            self.assertEqual((target / 'old').read_text(), 'keep this')
+            self.assertEqual(git(target, 'status', '--porcelain'), '')
+
+    def test_two_exports_install_one_complete_result(self):
+        context = multiprocessing.get_context('fork')
+        ready = context.Barrier(2)
+        outcomes = context.Queue()
+        acquire = pkg.lock_export_parent
+
+        @contextmanager
+        def simultaneous_install(parent):
+            ready.wait(timeout=8)
+            with acquire(parent):
+                yield
+
+        def publish(target, edition):
+            entries = [{'kind': 'bytes', 'relpath': f'part-{i}', 'data': edition}
+                       for i in range(5)]
+            try:
+                with patch.object(pkg, 'lock_export_parent', simultaneous_install):
+                    pkg.export_entries_to_dir(entries, target)
+            except ValueError as error:
+                if 'local changes' not in str(error):
+                    raise
+                outcomes.put(None)
+            else:
+                outcomes.put(edition)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / 'checkout'
+            target.mkdir()
+            git(target, 'init', '-q')
+            (target / 'old').write_text('old')
+            git(target, 'add', 'old')
+            git(target, 'commit', '-qm', 'fixture')
+            processes = [context.Process(target=publish, args=(target, edition))
+                         for edition in (b'first', b'second')]
+            for process in processes:
+                process.start()
+            try:
+                for process in processes:
+                    process.join(timeout=10)
+                    self.assertEqual(process.exitcode, 0)
+                results = [outcomes.get(timeout=2) for _ in processes]
+                self.assertEqual(results.count(None), 1)
+                winner = next(edition for edition in results if edition is not None)
+                self.assertFalse((target / 'old').exists())
+                self.assertEqual([p.read_bytes() for p in target.glob('part-*')], [winner] * 5)
+                self.assertEqual(set(Path(tmp).iterdir()), {target})
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join()
+
+    def test_git_source_archives_are_pinned_to_the_commit(self):
+        checker = pkg.load_source_checker()
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            root = base / 'repo'
+            root.mkdir()
+            (root / 'docs').mkdir()
+            (root / 'assets').mkdir()
+            (root / 'reviewed.txt').write_bytes(b'committed')
+            (root / 'assets' / 'sample').write_bytes(b'asset-1')
+            manifest = root / pkg.MANIFEST_REL
+            manifest.write_text(json.dumps({
+                'schema': 'sp_planner_source_manifest_v1',
+                'files': {'reviewed.txt': hashlib.sha256(b'committed').hexdigest()},
+            }))
+            git(root, 'init', '-q')
+            git(root, 'add', '.')
+            git(root, 'commit', '-qm', 'fixture')
+            git(root, 'tag', 'v.0.2')
+            with patch.object(pkg, 'ROOT', root), patch.object(pkg, 'load_source_checker', return_value=checker):
+                def package(directory):
+                    result = pkg.create_releases(mode='source', output_dir=directory)
+                    bundle, = result['bundles']
+                    with tarfile.open(directory / bundle['filename']) as archive:
+                        self.assertEqual(archive.extractfile('cod_vision-final-source/assets/sample').read(),
+                                         b'asset-1')
+                        self.assertEqual(archive.extractfile('cod_vision-final-source/reviewed.txt').read(),
+                                         b'committed')
+                    self.assertEqual(result['git_commit'], git(root, 'rev-parse', 'HEAD'))
+                    self.assertEqual(bundle['tag'], 'v.0.2')
+                    return bundle['sha256']
+                before = package(base / 'first')
+                (root / 'assets' / 'sample').write_bytes(b'asset-2')
+                git(root, 'add', 'assets/sample')
+                (root / 'reviewed.txt').unlink()
+                manifest.write_text('{}')
+                self.assertEqual(package(base / 'second'), before)
+                git(root, 'add', '-A')
+                git(root, 'commit', '-qm', 'broken manifest')
+                with self.assertRaises(ValueError):
+                    pkg.create_releases(mode='source', output_dir=base / 'invalid')
+
+    def test_local_source_distribution_without_git(self):
+        checker = pkg.load_source_checker()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'repo'
+            (root / 'docs').mkdir(parents=True)
+            (root / 'sample.txt').write_text('standalone')
+            (root / pkg.MANIFEST_REL).write_text(json.dumps({
+                'schema': 'sp_planner_source_manifest_v1',
+                'files': {'sample.txt': hashlib.sha256(b'standalone').hexdigest()},
+            }))
+            with patch.object(pkg, 'ROOT', root), patch.object(pkg, 'load_source_checker', return_value=checker):
+                result = pkg.create_releases(mode='source', output_dir=Path(tmp) / 'out')
+            self.assertEqual(result['git_commit'], 'unknown')
+            self.assertIsNone(result['bundles'][0]['tag'])
+
+    def test_optional_patterns_keep_case_insensitive_matching(self):
+        pkg.scan_content_bytes('example.txt', b'Sample DATA', ['', 'other', 'third'])
+        with self.assertRaisesRegex(pkg.PrivacyViolationError, 'forbidden private token'):
+            pkg.scan_content_bytes('example.txt', b'Sample DATA', ['', 'other', 'dAta'])
 
     def test_deploy_remote_and_package_release_cli(self):
         deploy_script = ROOT / 'scripts/deploy_remote.sh'

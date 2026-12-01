@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible release packager for cod_vision (source edition & Ubuntu 24.04 x86_64 prebuilt edition)."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -17,7 +18,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = ROOT / 'docs/source-manifest.json'
+MANIFEST_REL = 'docs/source-manifest.json'
 
 MAX_FILE_BYTES = 95 * 1024 * 1024  # Strictly below GitHub's 100 MiB per-file limit
 HOME_PATH_RE = re.compile(rb'/(?:home|Users)/[^/\s"\x27\x00]+/')
@@ -98,28 +99,21 @@ def load_source_checker():
 
 
 def git_commit_info(repo_root: Path = ROOT):
-    try:
-        full_sha = subprocess.check_output(
-            ['git', 'rev-parse', 'HEAD'], cwd=repo_root, text=True
-        ).strip()
-        short_sha = subprocess.check_output(
-            ['git', 'rev-parse', '--short=7', 'HEAD'], cwd=repo_root, text=True
-        ).strip()
-        commit_ts = int(
-            subprocess.check_output(
-                ['git', 'show', '-s', '--format=%ct', 'HEAD'], cwd=repo_root, text=True
-            ).strip()
-        )
-        return full_sha, short_sha, commit_ts
-    except Exception:
+    if not (repo_root / '.git').exists():
         return 'unknown', 'nogit', DEFAULT_EPOCH
+    fields = subprocess.check_output(
+        ['git', 'log', '-1', '--no-notes', '--no-decorate', '--no-show-signature',
+         '--abbrev=7', '--format=%H%x00%h%x00%ct', 'HEAD'],
+        cwd=repo_root, text=True,
+    ).strip().split('\0')
+    full_sha, short_sha, timestamp = fields
+    return full_sha, short_sha, int(timestamp)
 
 
 def normalize_relpath(relpath: str) -> str:
-    rel = relpath.strip('/')
-    if not rel or rel == '.':
-        raise PrivacyViolationError(f'Invalid empty relative path: {relpath!r}')
-    return rel
+    if not relpath or relpath.startswith('/') or any(part in {'', '.', '..'} for part in relpath.split('/')):
+        raise PrivacyViolationError(f'Invalid relative path: {relpath!r}')
+    return relpath
 
 
 def check_relpath_clean(relpath: str):
@@ -161,9 +155,12 @@ def scan_content_bytes(relpath: str, data: bytes, extra_tokens=()):
         snippet = m_ser.group(0).decode('utf-8', 'replace')
         raise PrivacyViolationError(f'{rel}: contains concrete serial device ID "{snippet}"')
 
-    for tok in extra_tokens:
-        if tok and tok.encode('utf-8').lower() in data.lower():
-            raise PrivacyViolationError(f'{rel}: contains forbidden private token')
+    if extra_tokens:
+        folded = data.lower()
+        for tok in extra_tokens:
+            if tok and tok.encode('utf-8').lower() in folded:
+                raise PrivacyViolationError(f'{rel}: contains forbidden private token')
+        del folded
 
     is_bundled_runtime = rel.startswith('bundled_runtime/')
     is_prebuilt_bin = rel.startswith('prebuilt/')
@@ -212,32 +209,75 @@ def scan_entries(entries, extra_tokens=()):
     return max_bytes, max_rel
 
 
-def collect_source_entries(root: Path, manifest: dict):
-    """Collect the exact clean source edition file set (git tracked files + manifest verification)."""
-    rels = set()
-    if (root / '.git').exists():
-        tracked = subprocess.check_output(
-            ['git', 'ls-files', '-z'], cwd=root
-        ).decode('utf-8').split('\0')
-        rels.update(r for r in tracked if r)
-    else:
-        rels.update(manifest['files'].keys())
-        rels.add('docs/source-manifest.json')
-        for sub in ('assets', 'io/hikrobot/lib', 'io/mindvision/lib'):
-            sub_dir = root / sub
-            if sub_dir.is_dir():
-                for f in sub_dir.rglob('*'):
-                    if f.is_file():
-                        rels.add(f.relative_to(root).as_posix())
+@contextmanager
+def source_snapshot(root, commit):
+    """Materialize the exact Git blobs, independent of working files and checkout filters."""
+    if commit == 'unknown':
+        yield root, None
+        return
 
-    # Ensure every manifest entry is present
-    for key in manifest['files'].keys():
-        if key not in rels and (root / key).is_file():
-            rels.add(key)
+    tree = subprocess.check_output(['git', 'ls-tree', '-rz', commit], cwd=root)
+    with tempfile.TemporaryDirectory(prefix='cod_vision_source_') as tmp:
+        snapshot = Path(tmp)
+        tracked = []
+        with subprocess.Popen(
+            ['git', 'cat-file', '--batch'], cwd=root,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        ) as blobs:
+            for record in tree.split(b'\0'):
+                if not record:
+                    continue
+                metadata, raw_path = record.split(b'\t', 1)
+                mode, kind, oid = metadata.split()
+                name = os.fsdecode(raw_path)
+                check_relpath_clean(name)
+                if kind != b'blob':
+                    raise ValueError(f'Unsupported Git tree entry: {name}')
+                blobs.stdin.write(oid + b'\n')
+                blobs.stdin.flush()
+                header = blobs.stdout.readline().split()
+                if len(header) != 3 or header[:2] != [oid, b'blob']:
+                    raise ValueError(f'Cannot read committed file: {name}')
+                size = int(header[2])
+                if size >= MAX_FILE_BYTES:
+                    raise SizeLimitError(f'{name}: file size {size} bytes exceeds limit')
+                data = blobs.stdout.read(size)
+                if len(data) != size or blobs.stdout.read(1) != b'\n':
+                    raise OSError(f'Incomplete committed file: {name}')
+                dst = snapshot / name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if mode == b'120000':
+                    target = os.fsdecode(data)
+                    if os.path.isabs(target) or not (dst.parent / target).resolve().is_relative_to(snapshot):
+                        raise ValueError(f'Source symlink must stay in the snapshot: {name}')
+                    dst.symlink_to(target)
+                else:
+                    dst.write_bytes(data)
+                    dst.chmod(int(mode, 8) & 0o777)
+                del data
+                tracked.append(name)
+            blobs.stdin.close()
+            if blobs.wait() != 0:
+                raise OSError('Could not read Git source snapshot')
+        yield snapshot, tracked
+
+
+def collect_source_entries(root: Path, manifest: dict, tracked=None):
+    if tracked is None:
+        rels = set(manifest['files']) | {MANIFEST_REL}
+        for sub in ('assets', 'io/hikrobot/lib', 'io/mindvision/lib'):
+            for f in (root / sub).rglob('*'):
+                if f.is_file():
+                    rels.add(f.relative_to(root).as_posix())
+    else:
+        rels = tracked
 
     entries = []
     for rel in sorted(rels):
         src = root / rel
+        if src.is_symlink():
+            entries.append({'relpath': rel, 'kind': 'symlink', 'linkname': os.readlink(src)})
+            continue
         if not src.is_file():
             raise FileNotFoundError(f'Missing source edition file: {rel}')
         is_exec = (
@@ -567,36 +607,102 @@ def write_deterministic_tar_gz(entries, top_dir: str, archive_path: Path, mtime:
                         ti.mode = entry.get('mode', 0o644)
                         tf.addfile(ti, io.BytesIO(payload))
 
-    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+    archive_hash = hashlib.sha256()
+    buffer = memoryview(bytearray(1024 * 1024))
+    with archive_path.open('rb') as archive:
+        while count := archive.readinto(buffer):
+            archive_hash.update(buffer[:count])
+    digest = archive_hash.hexdigest()
     sha_path = archive_path.with_name(archive_path.name + '.sha256')
     sha_path.write_text(f'{digest}  {archive_path.name}\n', encoding='utf-8')
     return digest
 
 
-def export_entries_to_dir(entries, export_dir: Path):
-    """Export validated release entries into export_dir, preserving .git if export_dir is a git worktree."""
-    export_dir.mkdir(parents=True, exist_ok=True)
-    for child in list(export_dir.iterdir()):
-        if child.name == '.git':
-            continue
-        if child.is_symlink() or child.is_file():
-            child.unlink()
-        elif child.is_dir():
-            shutil.rmtree(child)
+def check_export_location(destination, protected):
+    resolved = destination.resolve()
+    for path in protected:
+        path = path.resolve()
+        if resolved.is_relative_to(path) or path.is_relative_to(resolved):
+            raise ValueError(f'Export directory overlaps an input or output: {destination}')
 
-    for entry in sorted(entries, key=lambda e: e['relpath']):
-        rel = normalize_relpath(entry['relpath'])
-        dst = export_dir / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        kind = entry['kind']
-        if kind == 'symlink':
-            os.symlink(entry['linkname'], dst)
-        elif kind == 'bytes':
-            dst.write_bytes(entry['data'])
-            dst.chmod(entry.get('mode', 0o644))
-        elif kind == 'file':
-            shutil.copy2(entry['path'], dst)
-            dst.chmod(entry.get('mode', 0o644))
+
+def check_export_contents(destination):
+    if not destination.exists() or not any(destination.iterdir()):
+        return
+    if not (destination / '.git').exists():
+        raise ValueError(f'Export requires an empty directory or clean Git worktree: {destination}')
+    status = subprocess.check_output(
+        ['git', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignored=matching'],
+        cwd=destination,
+    )
+    if status:
+        raise ValueError(f'Export worktree has local changes or private files: {destination}')
+
+
+@contextmanager
+def lock_export_parent(parent):
+    import fcntl
+
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def export_entries_to_dir(entries, export_dir: Path):
+    """Stage all files before replacing the contents of a dedicated export directory."""
+    export_dir = export_dir.resolve()
+    check_export_location(export_dir, [ROOT, *(e['path'] for e in entries if e['kind'] == 'file')])
+    check_export_contents(export_dir)
+    export_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.release-stage-', dir=export_dir.parent) as tmp:
+        stage = Path(tmp)
+        for entry in sorted(entries, key=lambda e: e['relpath']):
+            rel = normalize_relpath(entry['relpath'])
+            check_relpath_clean(rel)
+            dst = stage / rel
+            if rel == '.git' or not dst.resolve().is_relative_to(stage):
+                raise ValueError(f'Invalid export path: {rel}')
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            kind = entry['kind']
+            if kind == 'symlink':
+                os.symlink(entry['linkname'], dst)
+            elif kind == 'bytes':
+                dst.write_bytes(entry['data'])
+            elif kind == 'file':
+                shutil.copyfile(entry['path'], dst)
+            else:
+                raise ValueError(f'Unknown entry kind: {kind}')
+            if kind != 'symlink':
+                dst.chmod(entry.get('mode', 0o644))
+
+        with lock_export_parent(export_dir.parent):
+            check_export_contents(export_dir)
+            if not export_dir.exists():
+                stage.rename(export_dir)
+                return
+            # Keep .git in place, including linked-worktree pointer files.
+            backup = Path(tempfile.mkdtemp(prefix='.release-backup-', dir=export_dir.parent))
+            installed = []
+            try:
+                for old in export_dir.iterdir():
+                    if old.name != '.git':
+                        old.rename(backup / old.name)
+                for new in stage.iterdir():
+                    target = export_dir / new.name
+                    new.rename(target)
+                    installed.append(target)
+            except BaseException:
+                # The backup survives on disk if an external failure interrupts rollback.
+                for target in installed:
+                    target.rename(stage / target.name)
+                for old in backup.iterdir():
+                    old.rename(export_dir / old.name)
+                backup.rmdir()
+                raise
+        shutil.rmtree(backup)
 
 
 def build_prebuilt_entries(
@@ -683,16 +789,27 @@ def create_releases(
     jobs: int = 4,
     extra_private_tokens=(),
 ):
+    if export_prebuilt_dir is not None:
+        check_export_location(export_prebuilt_dir, (ROOT, output_dir, openvino_runtime, mvs_lib))
+        check_export_contents(export_prebuilt_dir)
+    commit = git_commit_info(ROOT)
+    with source_snapshot(ROOT, commit[0]) as (snapshot, tracked):
+        return package_snapshot(snapshot, tracked, commit, mode, output_dir, export_prebuilt_dir,
+                                openvino_runtime, mvs_lib, jobs, extra_private_tokens)
+
+
+def package_snapshot(snapshot, tracked, commit, mode, output_dir, export_prebuilt_dir,
+                     openvino_runtime, mvs_lib, jobs, extra_private_tokens):
     checker = load_source_checker()
-    manifest = json.loads(MANIFEST_PATH.read_text(encoding='utf-8'))
-    integrity = checker.verify_standalone(ROOT, manifest)
+    manifest = json.loads((snapshot / MANIFEST_REL).read_text(encoding='utf-8'))
+    integrity = checker.verify_standalone(snapshot, manifest)
     if integrity['status'] != 'PASS':
         raise RuntimeError(
             f'Source manifest check failed: {integrity["unexpected_changes"]}'
         )
 
-    full_sha, short_sha, commit_ts = git_commit_info(ROOT)
-    source_entries = collect_source_entries(ROOT, manifest)
+    full_sha, short_sha, commit_ts = commit
+    source_entries = collect_source_entries(snapshot, manifest, tracked)
     src_max_bytes, src_max_rel = scan_entries(source_entries, extra_tokens=extra_private_tokens)
 
     bundles_meta = []
@@ -702,10 +819,16 @@ def create_releases(
         src_sha256 = write_deterministic_tar_gz(
             source_entries, 'cod_vision-final-source', src_path, commit_ts
         )
+        source_tag = None
+        if tracked is not None:
+            tag = subprocess.run(['git', 'describe', '--exact-match', '--tags', full_sha],
+                                 cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if tag.returncode == 0:
+                source_tag = tag.stdout.strip()
         bundles_meta.append({
             'edition': 'source',
             'branch': 'final',
-            'tag': 'v1.0.0-final-source',
+            'tag': source_tag,
             'filename': src_name,
             'sha256_file': src_name + '.sha256',
             'sha256': src_sha256,

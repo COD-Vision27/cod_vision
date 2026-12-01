@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16.3)
-project(sp_vision LANGUAGES CXX)
+project(sp_vision VERSION 0.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -39,6 +39,7 @@ endforeach()
 add_executable(split_video calibration/split_video.cpp tools/exiter.cpp)
 target_include_directories(split_video PRIVATE "${PROJECT_SOURCE_DIR}" ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(split_video PRIVATE opencv_core opencv_videoio opencv_highgui opencv_imgproc)
+
 if(SP_BUILD_BUFF)
   add_subdirectory(tasks/auto_buff)
   sp_program(auto_buff_test tests/auto_buff_test.cpp)
@@ -55,6 +56,9 @@ enable_testing()
 add_test(NAME multi_camera_geometry COMMAND camera_geometry_test)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME release_packager COMMAND ${Python3_EXECUTABLE} -B -m unittest discover
+    -s "${PROJECT_SOURCE_DIR}/tests" -p test_package_release.py)
+  set_tests_properties(release_packager PROPERTIES TIMEOUT 30)
   find_program(SP_FFMPEG_EXECUTABLE ffmpeg)
   if(SP_FFMPEG_EXECUTABLE)
     add_test(NAME split_video_files COMMAND ${Python3_EXECUTABLE} -B
@@ -92,9 +96,5 @@ if(SP_BUILD_HARDWARE)
     add_test(NAME gimbal_latency COMMAND ${Python3_EXECUTABLE}
       ${PROJECT_SOURCE_DIR}/tests/gimbal_latency_test.py $<TARGET_FILE:gimbal_test>)
     set_tests_properties(gimbal_latency PROPERTIES TIMEOUT 20)
-    add_test(NAME release_packager COMMAND ${Python3_EXECUTABLE}
-      -m unittest ${PROJECT_SOURCE_DIR}/tests/test_package_release.py)
-    set_tests_properties(release_packager PROPERTIES
-      WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 30)
   endif()
 endif()

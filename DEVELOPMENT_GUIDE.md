@@ -8,11 +8,11 @@
 
 ## 第 1 章：双套发行版说明与本系统标准环境基线
 
-本项目在 GitHub（`git@github.com:COD-Vision27/cod_vision.git`）提供两套严格对齐的发行版本，按您的目标机器系统环境选择：
+本项目在 GitHub（`git@github.com:COD-Vision27/cod_vision.git`）分别维护源码发行版本和预编译发行版本，按您的目标机器系统环境选择：
 
 | 发行版本 | GitHub 分支与 Tag | 获取方式 | 包含内容 | 适用场景与系统约束 |
 |---|---|---|---|---|
-| **第 1 套：源码自行编译版** | 分支 `final`<br>Tag `v1.0.0-final-source` | `git clone -b final https://github.com/COD-Vision27/cod_vision.git`<br>或下载 GitHub Tag `v1.0.0-final-source` `.tar.gz`/`.zip` | 纯净 C++ 源码、OpenVINO 模型、标定/测试工具、脚本与文档（不含预编译二进制与外部 SDK 副本，~129 MiB） | **全平台/异构环境通用**：任何 Ubuntu、Debian 或 `aarch64` 工控机自行编译 |
+| **第 1 套：源码自行编译版** | 分支 `final`<br>Tag `v.0.2` | `git clone -b final https://github.com/COD-Vision27/cod_vision.git`<br>或下载 GitHub Tag `v.0.2` `.tar.gz`/`.zip` | 纯净 C++ 源码、OpenVINO 模型、标定/测试工具、脚本与文档（不含预编译二进制与外部 SDK 副本，~129 MiB） | **全平台/异构环境通用**：任何 Ubuntu、Debian 或 `aarch64` 工控机自行编译 |
 | **第 2 套：本系统同环境免编译可执行版** | 分支 `final-prebuilt-ubuntu24.04-x86_64`<br>Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` | `git clone -b final-prebuilt-ubuntu24.04-x86_64 --depth=1 ...`<br>或下载 GitHub Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` `.tar.gz` | 第 1 套全部内容 + 28 个相对 `$ORIGIN` RPATH 预编译 ELF（`prebuilt/ubuntu24.04-x86_64/`）+ 内置 OpenVINO 2024.6 / oneTBB / 海康 MVS 4.8.1.2 运行时（`bundled_runtime/`）+ `RUNTIME_ENVIRONMENT.md` + `BUILD_METADATA.json` | **免编译、免装 OpenVINO 与 MVS 开箱即用**：**仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）** |
 
 ### 1.1 构建宿主机标准环境基线（免编译版适用边界）
@@ -89,7 +89,7 @@ sudo apt-get update && sudo apt-get install -y \
 git clone -b final https://github.com/COD-Vision27/cod_vision.git
 cd cod_vision
 
-# 自动校验源码 SHA-256 -> 发现 OpenVINO/Ceres -> Release 编译 -> 动态库与 7 项 CTest -> 初始化 configs/standard3.local.yaml
+# 自动校验源码 SHA-256 -> 发现 OpenVINO/Ceres -> Release 编译 -> 动态库与 CTest -> 初始化 configs/standard3.local.yaml
 ./scripts/bootstrap.sh
 ```
 
@@ -119,7 +119,7 @@ cmake --build build -j"$(nproc)"
 # 检查全部可执行程序动态库依赖（无 not found）并运行串口回环自测
 ./scripts/sp_run.sh --check
 
-# 运行全套 7 项 CTest 自动化测试
+# 运行已注册的 CTest 自动化测试
 ctest --test-dir build --output-on-failure
 ```
 
@@ -132,7 +132,7 @@ ctest --test-dir build --output-on-failure
 - **标定与视频工具（5 个）**：`capture`、`calibrate_camera`、`calibrate_handeye`、`calibrate_robotworld_handeye`、`split_video`
 - **离线回放与几何/开火测试（5 个）**：`auto_aim_test`、`detector_video_test`、`camera_geometry_test`、`handeye_test`、`fire_test`
 
-#### 4. 全套 7 项 CTest 测试内容
+#### 4. 已注册的 CTest 测试内容
 
 | CTest 名称 | 对应命令 | 验证内容 |
 |---|---|---|
@@ -142,7 +142,11 @@ ctest --test-dir build --output-on-failure
 | `main_logic_offline` | `main_logic_test configs/demo.yaml --video=... --no-gimbal --headless --duration=2` | 离线 `demo` 全链路（YOLO→Solver→Tracker→TinyMPC→44B 编码）与最佳帧截图 |
 | `tracking_test_selftest` | `tracking_test --self-test` | PTY + 录像双前置门禁、`fire=false` 死锁及字节断言（`frame[2] != 2`） |
 | `gimbal_latency` | `tests/gimbal_latency_test.py build/gimbal_test` | 虚拟串口高帧率下 RX/TX 统计与延迟回归 |
-| `release_packager` | `python3 -m unittest tests/test_package_release.py` | 发行打包器隐私门禁、95 MiB 体积门禁、`worktree` 导出与 CLI 参数校验 |
+| `release_packager` | `python3 -m unittest discover -s tests -p test_package_release.py` | 校验发布包与提交的一致性、文件扫描、摘要与导出回滚。安装 Python 即可运行，无需启用硬件构建。 |
+| `split_video_files` | `python3 tests/test_split_video.py build/split_video` | 使用 FFmpeg 合成视频核对每帧画面与对应文本，并验证失败时保护旧输出。 |
+
+裁剪的输入和输出参数都是文件名前缀。若文本提前结束，程序返回失败并报告帧号。默认预览允许按 `q` 结束当前片段；`--no-preview` 模式适合无显示器的批处理。
+
 
 ### 2.5 常见编译与运行排障指南
 
@@ -179,7 +183,7 @@ ctest --test-dir build --output-on-failure
    - **`[1/4]` 源码完整性校验**：执行 `python3 tools/check_tuned_sources.py --standalone`，核对 `docs/source-manifest.json` 内全部受控文件 SHA-256；
    - **`[apt / udev]`（可选）**：若传 `--install-apt` 则调用 `apt-get` 安装全部 C++/OpenCV/Ceres/USB 编译依赖；若传 `--setup-udev` 则写入 `/etc/udev/rules.d/80-sp-vision-devices.rules`（海康 `2bdf` / 迈德威视 `f622`）并检查 `dialout` / `plugdev` 组；
    - **`[2/4] & [3/4]` 构建或免编译校验**：
-     - **编译模式（默认）**：按优先级探测非 `ABI=0` 的 `OpenVINOConfig.cmake`（正则忽略注释行）及可选 `CeresConfig.cmake`（自动决定 `SP_BUILD_BUFF=ON/OFF`）→ Release 编译至 `--build-dir` → 调用 `sp_run.sh --check` 检查所有 ELF 无缺库并跑 `gimbal_serial_test --self-test` → 运行 `ctest`（7 项）；
+     - **编译模式（默认）**：按优先级探测非 `ABI=0` 的 `OpenVINOConfig.cmake`（正则忽略注释行）及可选 `CeresConfig.cmake`（自动决定 `SP_BUILD_BUFF=ON/OFF`）→ Release 编译至 `--build-dir` → 调用 `sp_run.sh --check` 检查所有 ELF 无缺库并跑 `gimbal_serial_test --self-test` → 运行 `ctest`；
      - **免编译模式（`--use-prebuilt`）**：跳过 CMake/GCC，校验 `prebuilt/ubuntu24.04-x86_64/` 存在后设置 `SP_PREFER_BUNDLED_RUNTIME=1` 运行 `sp_run.sh --check` 及 6 项离线冒烟验证（`camera_geometry_test`、`gimbal_protocol_test`、`gimbal_serial_test --self-test`、`tracking_test --self-test`、`gimbal_latency_test.py`、`main_logic_test` `demo` 截屏）；
    - **`[4/4]` 幂等本地配置生成**：若 `configs/standard3.local.yaml` **已存在则严格保留不覆盖**（打印 `[KEEP]`）；若不存在且未传 `--no-local-config`，则基于 `configs/standard3.yaml` 注入 `device: CPU`、`reuse_infer_request: true`、`inference_num_threads: 4`、`yolo_debug: false` 并自动扫描 `/dev/serial/by-id/*`（次选 `ttyACM0`/`ttyUSB0`）填入 `serial_imu.port`，同时通过 `lsusb` 提示已连接相机。
 3. **完整命令行参数表**：
@@ -301,6 +305,9 @@ ctest --test-dir build --output-on-failure
 ---
 
 ### 3.6 `scripts/package_release.sh` — 双版本发行打包与工作树导出入口
+
+有 Git 的源码仓库使用同一提交中的文件和哈希清单制作发行包。正式打包前请先提交要发布的改动。没有 Git 元数据的源码包按随包清单校验。导出时请选择与源码、运行库和归档输出目录分开的新目录、空目录，或工作区干净的专用 Git 工作树。已有本地草稿或忽略文件会使导出提前结束。
+
 
 1. **功能定位与适用场景**：调用 `tools/package_release.py`，在本地可复现产出两套发行归档（源码自行编译版 + Ubuntu 24.04 x86_64 免编译可执行版），或导出用于推送 `final-prebuilt-ubuntu24.04-x86_64` GitHub 分支的洁净预编译工作树。
 2. **内部执行流程与四大硬门禁**：

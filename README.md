@@ -6,17 +6,27 @@
 
 ---
 
+## final v.0.2 工具更新
+
+`split_video` 按起止帧裁剪视频和配套文本，起止下标均包含在输出中。交互运行时逐帧预览，批处理可加 `--no-preview`。例如，下面的命令从 `sample.avi` 和 `sample.txt` 取出第 0 帧，并生成 `clip.avi` 和 `clip.txt`。
+
+```bash
+./build/split_video sample --start-index=0 --end-index=0 --output-path=clip --no-preview
+```
+
+本次更新还包括独立进程日志、源码快照校验和导出目录保护。下方预编译版本有独立的历史标签。
+
 ## 一、双套发布版本与远程小主机一键部署
 
-本仓库面向车载小主机提供两套严格对齐的发行版，请按目标主机环境选用（完整说明见 [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md)）：
+本仓库面向车载小主机提供源码与预编译两套发行版，请按目标主机环境选用（完整说明见 [开发、编译与脚手架手册](DEVELOPMENT_GUIDE.md)）：
 
-- **第 1 套：源码自行编译版（分支 `final` / Tag `v1.0.0-final-source`）** — 适用所有 Linux 平台与 `x86_64` / `aarch64` 架构：
+- **第 1 套：源码自行编译版（分支 `final` / Tag `v.0.2`）** — 适用所有 Linux 平台与 `x86_64` / `aarch64` 架构：
 
 ```bash
 git clone -b final https://github.com/COD-Vision27/cod_vision.git
 cd cod_vision
 
-# 一键编译、7项 CTest 自检并自动扫描当前串口/相机生成 configs/standard3.local.yaml
+# 一键编译、CTest 自检并自动扫描当前串口/相机生成 configs/standard3.local.yaml
 # （首次裸机部署可附加 --install-apt --setup-udev 自动配置系统库与相机/串口 USB 权限）
 ./scripts/bootstrap.sh
 ```
