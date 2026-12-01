@@ -42,12 +42,29 @@ EOF
 prepend_ld_path() {
   local dir="$1"
   if [[ -d "$dir" ]]; then
-    if [[ -z "${LD_LIBRARY_PATH:-}" ]]; then
-      LD_LIBRARY_PATH="$dir"
-    elif [[ ":${LD_LIBRARY_PATH}:" != *":${dir}:"* ]]; then
-      LD_LIBRARY_PATH="${dir}:${LD_LIBRARY_PATH}"
-    fi
+    local cleaned=""
+    local item
+    IFS=':' read -ra _parts <<< "${LD_LIBRARY_PATH:-}"
+    for item in "${_parts[@]}"; do
+      if [[ -n "$item" ]] && [[ "$item" != "$dir" ]]; then
+        cleaned="${cleaned:+${cleaned}:}${item}"
+      fi
+    done
+    LD_LIBRARY_PATH="${dir}${cleaned:+:${cleaned}}"
   fi
+}
+
+remove_ld_path() {
+  local target="$1"
+  local cleaned=""
+  local item
+  IFS=':' read -ra _parts <<< "${LD_LIBRARY_PATH:-}"
+  for item in "${_parts[@]}"; do
+    if [[ -n "$item" ]] && [[ "$item" != "$target" ]]; then
+      cleaned="${cleaned:+${cleaned}:}${item}"
+    fi
+  done
+  LD_LIBRARY_PATH="$cleaned"
 }
 
 # 1. Resolve executable directory first so we know if running from prebuilt offline bundle
@@ -73,11 +90,12 @@ if [[ "$USING_PREBUILT" -eq 1 ]]; then
   PREFER_BUNDLED=1
 fi
 
-# 2. Vendor camera SDK paths inside sp_vision_25
+# 2. Vendor MindVision SDK path inside repository
 prepend_ld_path "${SP_ROOT}/io/mindvision/lib/amd64"
-prepend_ld_path "${SP_ROOT}/io/hikrobot/lib/amd64"
 
-# 3. Hikrobot MVS runtime discovery (eliminates MV_CC_EnumDevices 0x80000006 in non-interactive SSH)
+# 3. Hikrobot MVS runtime discovery:
+#    Must take strict precedence over legacy io/hikrobot/lib/amd64/libMvCameraControl.so,
+#    even when interactive ~/.bashrc already placed /opt/MVS/lib/64 later in LD_LIBRARY_PATH.
 RESOLVED_MVS_LIB=""
 if [[ -n "${MVS_LIB_ROOT:-}" ]] && [[ -d "${MVS_LIB_ROOT}/64" ]]; then
   RESOLVED_MVS_LIB="${MVS_LIB_ROOT}"
@@ -90,8 +108,15 @@ elif [[ -d "${SP_ROOT}/bundled_runtime/mvs/lib/64" ]]; then
 fi
 
 if [[ -n "$RESOLVED_MVS_LIB" ]]; then
+  remove_ld_path "${SP_ROOT}/io/hikrobot/lib/amd64"
+  export MVCAM_SDK_PATH="$(dirname "$RESOLVED_MVS_LIB")"
   export MVCAM_COMMON_RUNENV="$RESOLVED_MVS_LIB"
+  if [[ -d "${RESOLVED_MVS_LIB}/CLProtocol" ]]; then
+    export MVCAM_GENICAM_CLPROTOCOL="${RESOLVED_MVS_LIB}/CLProtocol"
+  fi
   prepend_ld_path "${RESOLVED_MVS_LIB}/64"
+else
+  prepend_ld_path "${SP_ROOT}/io/hikrobot/lib/amd64"
 fi
 
 # 4. OpenVINO + TBB runtime discovery

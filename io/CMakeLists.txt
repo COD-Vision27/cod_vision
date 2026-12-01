@@ -14,10 +14,14 @@ add_library(io STATIC
     gimbal/gimbal.cpp
 )
 
-# hikrobot
+# hikrobot (prefer system /opt/MVS/lib/64 on x86_64 host builds so MvCameraControl matches GenTL .cti)
 target_include_directories(io PUBLIC hikrobot/include)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64")
-  target_link_directories(io PUBLIC hikrobot/lib/amd64)
+  if(EXISTS "/opt/MVS/lib/64/libMvCameraControl.so" AND NOT CMAKE_BUILD_WITH_INSTALL_RPATH)
+    target_link_directories(io PUBLIC /opt/MVS/lib/64 hikrobot/lib/amd64)
+  else()
+    target_link_directories(io PUBLIC hikrobot/lib/amd64)
+  endif()
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64")
   target_link_directories(io PUBLIC hikrobot/lib/arm64)
 else()
