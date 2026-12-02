@@ -270,28 +270,37 @@ class PackageReleaseTests(unittest.TestCase):
                 'schema': 'sp_planner_source_manifest_v1',
                 'files': {'reviewed.txt': hashlib.sha256(b'committed').hexdigest()},
             }))
-            git(root, 'init', '-q')
+            git(root, 'init', '-q', '-b', 'review/metadata')
             git(root, 'add', '.')
             git(root, 'commit', '-qm', 'fixture')
             git(root, 'tag', 'v.0.2')
             with patch.object(pkg, 'ROOT', root), patch.object(pkg, 'load_source_checker', return_value=checker):
-                def package(directory):
-                    result = pkg.create_releases(mode='source', output_dir=directory)
-                    bundle, = result['bundles']
+                def package(directory, branch='review/metadata', tag='v.0.2'):
+                    # Only the manifest is under test; the second bundle contains fixture bytes.
+                    with patch.object(pkg, 'build_prebuilt_entries',
+                                      side_effect=lambda entries, *args: (entries, [])):
+                        result = pkg.create_releases(mode='all', output_dir=directory)
+                    bundle, binary_fixture = result['bundles']
+                    for entry in (bundle, binary_fixture):
+                        self.assertEqual((entry['branch'], entry['tag']), (branch, tag))
                     with tarfile.open(directory / bundle['filename']) as archive:
                         self.assertEqual(archive.extractfile('cod_vision-final-source/assets/sample').read(),
                                          b'asset-1')
                         self.assertEqual(archive.extractfile('cod_vision-final-source/reviewed.txt').read(),
                                          b'committed')
                     self.assertEqual(result['git_commit'], git(root, 'rev-parse', 'HEAD'))
-                    self.assertEqual(bundle['tag'], 'v.0.2')
                     return bundle['sha256']
                 before = package(base / 'first')
+                git(root, 'checkout', '-q', '--detach')
+                self.assertEqual(package(base / 'detached', branch=None), before)
+                git(root, 'switch', '-q', 'review/metadata')
                 (root / 'assets' / 'sample').write_bytes(b'asset-2')
                 git(root, 'add', 'assets/sample')
                 (root / 'reviewed.txt').unlink()
                 manifest.write_text('{}')
                 self.assertEqual(package(base / 'second'), before)
+                git(root, 'tag', '-d', 'v.0.2')
+                self.assertEqual(package(base / 'untagged', tag=None), before)
                 git(root, 'add', '-A')
                 git(root, 'commit', '-qm', 'broken manifest')
                 with self.assertRaises(ValueError):
@@ -310,6 +319,7 @@ class PackageReleaseTests(unittest.TestCase):
             with patch.object(pkg, 'ROOT', root), patch.object(pkg, 'load_source_checker', return_value=checker):
                 result = pkg.create_releases(mode='source', output_dir=Path(tmp) / 'out')
             self.assertEqual(result['git_commit'], 'unknown')
+            self.assertIsNone(result['bundles'][0]['branch'])
             self.assertIsNone(result['bundles'][0]['tag'])
 
     def test_optional_patterns_keep_case_insensitive_matching(self):

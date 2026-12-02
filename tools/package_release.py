@@ -100,14 +100,24 @@ def load_source_checker():
 
 def git_commit_info(repo_root: Path = ROOT):
     if not (repo_root / '.git').exists():
-        return 'unknown', 'nogit', DEFAULT_EPOCH
+        return 'unknown', 'nogit', DEFAULT_EPOCH, None, None
+    # Read the commit from the resolved ref so a checkout cannot relabel the snapshot.
+    ref = subprocess.check_output(
+        ['git', 'rev-parse', '--symbolic-full-name', 'HEAD'], cwd=repo_root, text=True,
+    ).strip()
+    branch = ref.removeprefix('refs/heads/') if ref.startswith('refs/heads/') else None
     fields = subprocess.check_output(
         ['git', 'log', '-1', '--no-notes', '--no-decorate', '--no-show-signature',
-         '--abbrev=7', '--format=%H%x00%h%x00%ct', 'HEAD'],
+         '--abbrev=7', '--format=%H%x00%h%x00%ct', ref, '--'],
         cwd=repo_root, text=True,
     ).strip().split('\0')
     full_sha, short_sha, timestamp = fields
-    return full_sha, short_sha, int(timestamp)
+    tag = subprocess.run(
+        ['git', 'describe', '--exact-match', '--tags', full_sha], cwd=repo_root,
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    exact_tag = tag.stdout.strip() if tag.returncode == 0 else None
+    return full_sha, short_sha, int(timestamp), branch, exact_tag
 
 
 def normalize_relpath(relpath: str) -> str:
@@ -518,7 +528,7 @@ def render_runtime_environment_md(meta: dict) -> str:
     ov_ver = meta['bundled_runtime']['openvino_cpp_runtime']
     return f"""# 同环境免编译可执行发行版运行说明（Ubuntu 24.04 x86_64）
 
-> **重要环境限制声明**：本可执行发行版（`final-prebuilt-ubuntu24.04-x86_64`）**仅限在与构建宿主机相同系统环境（{host['os_pretty_name']} {host['architecture']}, GLIBC 2.39, `_GLIBCXX_USE_CXX11_ABI=1`）下直接运行**。若您的目标主机为其他 Linux 发行版、不同 Ubuntu 主版本或 `aarch64` 架构，请使用 [`final` 源码分支](README.md) 从源码自行编译。
+> **重要环境限制声明**：本可执行发行版（`final-prebuilt-ubuntu24.04-x86_64`）**仅限在与构建宿主机相同系统环境（{host['os_pretty_name']} {host['architecture']}, GLIBC 2.39, `_GLIBCXX_USE_CXX11_ABI=1`）下直接运行**。该归档的源码提交、分支与标签记录在 `RELEASE_MANIFEST.json` 中。
 
 ## 1. 构建宿主机精确环境基线
 
@@ -808,7 +818,7 @@ def package_snapshot(snapshot, tracked, commit, mode, output_dir, export_prebuil
             f'Source manifest check failed: {integrity["unexpected_changes"]}'
         )
 
-    full_sha, short_sha, commit_ts = commit
+    full_sha, short_sha, commit_ts, source_branch, source_tag = commit
     source_entries = collect_source_entries(snapshot, manifest, tracked)
     src_max_bytes, src_max_rel = scan_entries(source_entries, extra_tokens=extra_private_tokens)
 
@@ -819,15 +829,9 @@ def package_snapshot(snapshot, tracked, commit, mode, output_dir, export_prebuil
         src_sha256 = write_deterministic_tar_gz(
             source_entries, 'cod_vision-final-source', src_path, commit_ts
         )
-        source_tag = None
-        if tracked is not None:
-            tag = subprocess.run(['git', 'describe', '--exact-match', '--tags', full_sha],
-                                 cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            if tag.returncode == 0:
-                source_tag = tag.stdout.strip()
         bundles_meta.append({
             'edition': 'source',
-            'branch': 'final',
+            'branch': source_branch,
             'tag': source_tag,
             'filename': src_name,
             'sha256_file': src_name + '.sha256',
@@ -870,8 +874,8 @@ def package_snapshot(snapshot, tracked, commit, mode, output_dir, export_prebuil
                 )
                 bundles_meta.append({
                     'edition': 'prebuilt-ubuntu24.04-x86_64',
-                    'branch': 'final-prebuilt-ubuntu24.04-x86_64',
-                    'tag': 'v1.0.0-final-prebuilt-ubuntu24.04-x86_64',
+                    'branch': source_branch,
+                    'tag': source_tag,
                     'filename': pre_name,
                     'sha256_file': pre_name + '.sha256',
                     'sha256': pre_sha256,
