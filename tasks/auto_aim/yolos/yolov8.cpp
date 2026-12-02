@@ -54,7 +54,27 @@ YOLOV8::YOLOV8(const std::string & config_path, bool debug)
   const int infer_threads = yaml["inference_num_threads"].as<int>(0);
   if (infer_threads < 0 || infer_threads > 256)
     throw std::invalid_argument("inference_num_threads must be in [0,256] (0 = OpenVINO default)");
-  if (infer_threads > 0) properties[ov::inference_num_threads.name()] = infer_threads;
+  if (infer_threads > 0) {
+    bool supports_threads = false;
+    try {
+      const auto supported = core_.get_property(device_, ov::supported_properties);
+      for (const auto & prop : supported) {
+        if (prop == ov::inference_num_threads.name() && prop.is_mutable()) {
+          supports_threads = true;
+          break;
+        }
+      }
+    } catch (const std::exception &) {
+      supports_threads = (device_.rfind("CPU", 0) == 0);
+    }
+    if (supports_threads) {
+      properties[ov::inference_num_threads.name()] = infer_threads;
+    } else {
+      tools::logger()->info(
+        "[YOLOV8] Device '{}' does not support inference_num_threads={}; ignoring CPU thread property.",
+        device_, infer_threads);
+    }
+  }
   compiled_model_ = core_.compile_model(model, device_, properties);
   if (reuse_infer_request_) infer_request_ = compiled_model_.create_infer_request();
 }
