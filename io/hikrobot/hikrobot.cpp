@@ -109,8 +109,6 @@ void HikRobot::capture_start()
     MV_CC_PIXEL_CONVERT_PARAM cvt_param;
 
     while (!capture_quit_) {
-      std::this_thread::sleep_for(1ms);
-
       unsigned int ret;
       unsigned int nMsec = 100;
 

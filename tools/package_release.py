@@ -52,6 +52,7 @@ EXPECTED_PREBUILT_EXECUTABLES = sorted([
     'auto_aim_test',
     'auto_buff_debug_mpc',
     'auto_buff_test',
+    'auto_calibrate_camera',
     'calibrate_camera',
     'calibrate_handeye',
     'calibrate_robotworld_handeye',
@@ -466,7 +467,28 @@ def _dpkg_versions(packages):
     return versions
 
 
-def collect_host_metadata(full_sha: str, short_sha: str, openvino_runtime: Path, prebuilt_names):
+def deterministic_build_timestamp(
+    full_sha: str, repo_root: Path = ROOT, fallback_epoch: int = DEFAULT_EPOCH
+) -> str:
+    if full_sha and full_sha != 'unknown' and (repo_root / '.git').exists():
+        res = subprocess.run(
+            ['git', 'show', '-s', '--format=%cI', full_sha],
+            cwd=repo_root, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        raw = res.stdout.strip()
+        if res.returncode == 0 and raw:
+            return datetime.fromisoformat(raw).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return datetime.fromtimestamp(fallback_epoch, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def collect_host_metadata(
+    full_sha: str,
+    short_sha: str,
+    openvino_runtime: Path,
+    prebuilt_names,
+    repo_root: Path = ROOT,
+    commit_timestamp: int | None = None,
+):
     os_pretty = 'Ubuntu 24.04 LTS'
     os_rel = Path('/etc/os-release')
     if os_rel.is_file():
@@ -495,12 +517,18 @@ def collect_host_metadata(full_sha: str, short_sha: str, openvino_runtime: Path,
         'nlohmann-json3-dev',
     ])
 
+    built_at_utc = deterministic_build_timestamp(
+        full_sha,
+        repo_root=repo_root,
+        fallback_epoch=DEFAULT_EPOCH if commit_timestamp is None else commit_timestamp,
+    )
+
     return {
         'schema': 'cod_vision_build_metadata_v1',
         'edition': 'final-prebuilt-ubuntu24.04-x86_64',
         'source_git_commit': full_sha,
         'source_git_short_sha': short_sha,
-        'built_at_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'built_at_utc': built_at_utc,
         'host_environment': {
             'os_pretty_name': os_pretty,
             'architecture': platform.machine(),
@@ -772,7 +800,9 @@ def build_prebuilt_entries(
                 )
             )
 
-    meta = collect_host_metadata(full_sha, short_sha, openvino_runtime, prebuilt_names)
+    meta = collect_host_metadata(
+        full_sha, short_sha, openvino_runtime, prebuilt_names, repo_root=root
+    )
     runtime_md = render_runtime_environment_md(meta)
 
     entries.append({

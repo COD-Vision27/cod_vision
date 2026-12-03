@@ -23,6 +23,7 @@ Usage:
   ./scripts/sp_run.sh --env
   ./scripts/sp_run.sh --check
   ./scripts/sp_run.sh self_check [--live] [config.yaml]
+  ./scripts/sp_run.sh auto_calibrate <config.yaml> <cols>x<rows> [square_mm] [options]
   ./scripts/sp_run.sh <program_or_cmd> [args...]
 
 Unified runtime wrapper for cod_vision (sp_vision):
@@ -34,6 +35,7 @@ Unified runtime wrapper for cod_vision (sp_vision):
 Examples:
   ./scripts/sp_run.sh --check
   ./scripts/sp_run.sh gimbal_serial_test --self-test
+  ./scripts/sp_run.sh auto_calibrate_camera configs/standard3.local.yaml 11x8 25
   ./scripts/sp_run.sh main_logic_test configs/standard3.local.yaml --no-gimbal --enemy-color=auto
   ./scripts/sp_run.sh standard_mpc
 EOF
@@ -154,17 +156,18 @@ fi
 if [[ "$1" == "--list" ]]; then
   cat <<'EOF'
 实车自检、调试与运行工具箱（统一通过 ./scripts/sp_run.sh <工具名> 调用）：
-  1. self_check          一键双项自检（云台串口协议 + 同济主逻辑；加 --live 检查实机串口与相机）
-  2. gimbal_serial_test  云台串口专用工具（默认只读监控姿态/帧率/44B hex；--check-live 在线门禁；--send-angles 定点测试）
-  3. main_logic_test     主逻辑可视化测试（弹窗显示检测框/EKF重投影/预测准星/44B待发帧；支持 --no-gimbal 无串口联调）
-  4. tracking_test       实车纯跟踪测试（强制双自检通过后才发控，代码级死锁 fire=0 绝不发射，仅测云台跟随）
-  5. camera_detect_test  工业相机实时取流帧率与单模块 YOLO 检测调试工具
-  6. camera_test         工业相机曝光/增益参数与原始画面检查工具
-  7. capture             实车标定板图像与同步云台四元数成对采集工具
-  8. calibrate_camera    相机内参与畸变系数标定解算工具
-  9. calibrate_handeye   相机-云台手眼外参标定解算工具
-  10. auto_aim_test      赛场 AVI+TXT 录像离线复盘回放工具
-  11. standard_mpc       正式比赛主程序（自瞄/打符完整控制入口）
+  1. self_check             一键双项自检（云台串口协议 + 同济主逻辑；加 --live 检查实机串口与相机）
+  2. gimbal_serial_test     云台串口专用工具（默认只读监控姿态/帧率/44B hex；--check-live 在线门禁；--send-angles 定点测试）
+  3. main_logic_test        主逻辑可视化测试（弹窗显示检测框/EKF重投影/预测准星/44B待发帧；支持 --no-gimbal 无串口联调）
+  4. tracking_test          实车纯跟踪测试（强制双自检通过后才发控，代码级死锁 fire=0 绝不发射，仅测云台跟随）
+  5. camera_detect_test     工业相机实时取流帧率与单模块 YOLO 检测调试工具
+  6. camera_test            工业相机曝光/增益参数与原始画面检查工具
+  7. auto_calibrate_camera  棋盘格内参+手眼全流程自主标定（默认两阶段一键写回；传 --no-gimbal 仅标内参；同 ./scripts/auto_calibrate.sh）
+  8. capture                实车标定板图像与同步云台四元数成对采集工具
+  9. calibrate_camera       相机内参与畸变系数离线标定解算工具
+  10. calibrate_handeye     相机-云台手眼外参标定解算工具
+  11. auto_aim_test         赛场 AVI+TXT 录像离线复盘回放工具
+  12. standard_mpc          正式比赛主程序（自瞄/打符完整控制入口）
 EOF
   exit 0
 fi
@@ -172,6 +175,11 @@ fi
 if [[ "$1" == "self_check" ]]; then
   shift
   exec "${SP_ROOT}/scripts/self_check.sh" "$@"
+fi
+
+if [[ "$1" == "auto_calibrate" ]]; then
+  shift
+  exec "${SP_ROOT}/scripts/auto_calibrate.sh" "$@"
 fi
 
 if [[ "$1" == "--env" ]]; then

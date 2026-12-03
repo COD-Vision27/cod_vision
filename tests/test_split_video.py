@@ -1,9 +1,12 @@
 """Exercise the offline AVI/text clipper with lossless synthetic media."""
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 PROGRAM = Path(__file__).resolve().parents[1] / 'build' / 'split_video'
@@ -84,6 +87,56 @@ class SplitVideoTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.video.read_bytes(), original)
         self.assertEqual(self.records.read_text(), ''.join(RECORDS))
+
+    def test_sigint_before_end_frame_rolls_back_previous_outputs(self):
+        shutil.copy2(self.video, self.directory / 'fifo_src.avi')
+        fifo_txt = self.directory / 'fifo_src.txt'
+        os.mkfifo(fifo_txt)
+        old = {'cut.txt': b'previous records', 'cut.avi': b'previous video'}
+        for name, content in old.items():
+            (self.directory / name).write_bytes(content)
+
+        fifo_fd = os.open(str(fifo_txt), os.O_RDWR)
+        proc = None
+        try:
+            os.write(fifo_fd, RECORDS[0].encode('utf-8'))
+            proc = subprocess.Popen(
+                [str(PROGRAM), 'fifo_src', '--no-preview', '--end-index=3', '--output-path=cut'],
+                cwd=self.directory,
+                env={**os.environ, 'DISPLAY': '', 'WAYLAND_DISPLAY': ''},
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            wchan_path = Path(f'/proc/{proc.pid}/wchan')
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    break
+                if (self.directory / 'cut.split-video-backup').is_dir():
+                    try:
+                        if wchan_path.read_text().strip() == 'pipe_read':
+                            break
+                    except OSError:
+                        if (self.directory / 'cut.txt').exists():
+                            time.sleep(0.1)
+                            break
+                time.sleep(0.01)
+
+            self.assertIsNone(proc.poll(), 'split_video exited before reaching interrupt point')
+            proc.send_signal(signal.SIGINT)
+            # Write one more record so SA_RESTART blocking read returns and the loop observes exiter.exit().
+            os.write(fifo_fd, RECORDS[1].encode('utf-8'))
+            _, stderr = proc.communicate(timeout=10)
+        finally:
+            os.close(fifo_fd)
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('Interrupted', stderr)
+        for name, content in old.items():
+            self.assertEqual((self.directory / name).read_bytes(), content)
+        self.assertFalse((self.directory / 'cut.split-video-backup').exists())
 
 
 if __name__ == '__main__':

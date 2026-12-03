@@ -145,6 +145,12 @@ void split_video(const std::string & input, const std::string & output, int star
   if (preview) cv::destroyAllWindows();
   rows.close();
   writer.release();
+  if (!preview && exiter.exit()) {
+    throw std::runtime_error("Interrupted before completing clip: " + output);
+  }
+  if (!preview && end >= 0 && count != static_cast<int64_t>(end) - start + 1) {
+    throw std::runtime_error("Incomplete clip before end frame " + std::to_string(end));
+  }
   // VideoWriter exposes no write result. Check the frame count in the finalized AVI.
   cv::VideoCapture saved(outputs.paths[0].string());
   if (!count || !saved.isOpened() || saved.get(cv::CAP_PROP_FRAME_COUNT) != count) {

@@ -39,10 +39,19 @@ Plan Planner::plan(Target target, double bullet_speed)
     bullet_speed = 22;
   }
 
-  // 1. Predict fly_time
-  const auto nearest = target.closest_armor();
-  const auto bullet_traj = tools::Trajectory(bullet_speed, nearest.head<2>().norm(), nearest.z());
-  target.predict(bullet_traj.fly_time);
+  // 1. Predict fly_time with fixed 2-iteration read-only fixed-point refinement
+  double fly_time = 0.0;
+  for (int iter = 0; iter < 2; ++iter) {
+    const auto armor_pred = target.closest_armor(fly_time);
+    const auto bullet_traj =
+      tools::Trajectory(bullet_speed, armor_pred.head<2>().norm(), armor_pred.z());
+    if (bullet_traj.unsolvable || !std::isfinite(bullet_traj.fly_time)) {
+      tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
+      return {false};
+    }
+    fly_time = bullet_traj.fly_time;
+  }
+  target.predict(fly_time);
 
   // Use the same impact prediction plus the fire check's 20 ms offset. Never
   // read geometry left over from the end of the MPC reference horizon.

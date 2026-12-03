@@ -13,11 +13,11 @@
 | 发行版本 | 版本与归档标识 | 获取方式 | 包含内容 | 适用场景与系统约束 |
 |---|---|---|---|---|
 | **第 1 套：源码自行编译版** | 唯一主分支 `main`<br>Tag `v.0.2` | `git clone https://github.com/COD-Vision27/cod_vision.git`<br>或执行 `./scripts/package_release.sh --mode=source` | 纯净 C++ 源码、OpenVINO 模型、标定/测试工具、脚本与文档（不含仿真器、预编译二进制与外部 SDK 副本） | **全平台/异构环境通用**：任何 Ubuntu、Debian 或 `aarch64` 工控机克隆后自行编译 |
-| **第 2 套：本系统同环境免编译可执行版** | 发布包 `cod_vision-*-prebuilt-ubuntu24.04-x86_64-*.tar.gz`<br>历史 Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` | 执行 `./scripts/package_release.sh --mode=prebuilt` 产包<br>或 `./scripts/deploy_remote.sh <user@host> '~/cod_vision' --use-prebuilt` | 第 1 套全部内容 + 28 个相对 `$ORIGIN` RPATH 预编译 ELF（`prebuilt/ubuntu24.04-x86_64/`）+ 内置 OpenVINO 2024.6 / oneTBB / 海康 MVS 4.8.1.2 运行时（`bundled_runtime/`）+ `RUNTIME_ENVIRONMENT.md` + `BUILD_METADATA.json` | **免编译、免装 OpenVINO 与 MVS 开箱即用**：**仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）** |
+| **第 2 套：本系统同环境免编译可执行版** | 发布包 `cod_vision-*-prebuilt-ubuntu24.04-x86_64-*.tar.gz`<br>历史 Tag `v1.0.0-final-prebuilt-ubuntu24.04-x86_64` | 执行 `./scripts/package_release.sh --mode=prebuilt` 产包<br>或 `./scripts/deploy_remote.sh <user@host> '~/cod_vision' --use-prebuilt` | 第 1 套全部内容 + 29 个相对 `$ORIGIN` RPATH 预编译 ELF（`prebuilt/ubuntu24.04-x86_64/`）+ 内置 OpenVINO 2024.6 / oneTBB / 海康 MVS 4.8.1.2 运行时（`bundled_runtime/`）+ `RUNTIME_ENVIRONMENT.md` + `BUILD_METADATA.json` | **免编译、免装 OpenVINO 与 MVS 开箱即用**：**仅限与构建宿主机相同系统环境（Ubuntu 24.04 LTS x86_64, glibc 2.39, CXX11_ABI=1）** |
 
 ### 1.1 构建宿主机标准环境基线（免编译版适用边界）
 
-> **重要限制声明**：第 2 套免编译完全可执行版内的 28 个预编译程序及内嵌 OpenVINO C++ Runtime 均链接并构建于下列**宿主机精确环境**；跨大版本系统（如 Ubuntu 20.04/22.04）或非 `x86_64`（如 `aarch64`）主机请勿直接使用预编译二进制，请直接克隆 `main` 分支自行编译。
+> **重要限制声明**：第 2 套免编译完全可执行版内的 29 个预编译程序及内嵌 OpenVINO C++ Runtime 均链接并构建于下列**宿主机精确环境**；跨大版本系统（如 Ubuntu 20.04/22.04）或非 `x86_64`（如 `aarch64`）主机请勿直接使用预编译二进制，请直接克隆 `main` 分支自行编译。
 
 | 类别 | 组件 | 本机标准版本基线 | 说明 |
 |---|---|---|---|
@@ -123,13 +123,13 @@ cmake --build build -j"$(nproc)"
 ctest --test-dir build --output-on-failure
 ```
 
-#### 3. 编译产出的全部 28 个可执行目标分类清单
+#### 3. 编译产出的全部 29 个可执行目标分类清单
 
 - **核心实机主程序与视觉联调（4 个）**：`standard_mpc`、`tracking_test`、`main_logic_test`、`auto_aim_debug_mpc`
 - **打符模块（2 个，`SP_BUILD_BUFF=ON`）**：`auto_buff_debug_mpc`、`auto_buff_test`
 - **云台串口与规划测试（6 个）**：`gimbal_serial_test`、`gimbal_protocol_test`、`gimbal_test`、`dm_test`、`planner_test`、`planner_test_offline`
 - **工业与 USB 相机测试（6 个）**：`camera_test`、`camera_detect_test`、`camera_thread_test`、`usbcamera_test`、`usbcamera_detect_test`、`multi_usbcamera_test`
-- **标定与视频工具（5 个）**：`capture`、`calibrate_camera`、`calibrate_handeye`、`calibrate_robotworld_handeye`、`split_video`
+- **标定与视频工具（6 个）**：`auto_calibrate_camera`、`capture`、`calibrate_camera`、`calibrate_handeye`、`calibrate_robotworld_handeye`、`split_video`
 - **离线回放与几何/开火测试（5 个）**：`auto_aim_test`、`detector_video_test`、`camera_geometry_test`、`handeye_test`、`fire_test`
 
 #### 4. 已注册的 CTest 测试内容
@@ -141,6 +141,7 @@ ctest --test-dir build --output-on-failure
 | `gimbal_serial_selftest` | `gimbal_serial_test --self-test` | Linux `openpty()` 虚拟串口双协议回环、错尾/丢字节统计与缺口诊断 |
 | `main_logic_offline` | `main_logic_test configs/demo.yaml --video=... --no-gimbal --headless --duration=2` | 离线 `demo` 全链路（YOLO→Solver→Tracker→TinyMPC→44B 编码）与最佳帧截图 |
 | `tracking_test_selftest` | `tracking_test --self-test` | PTY + 录像双前置门禁、`fire=false` 死锁及字节断言（`frame[2] != 2`） |
+| `auto_calibrate_selftest` | `auto_calibrate_camera --self-test` | 15 视角内参 + 15 姿态手眼（含偶对称棋盘格 180° 锁定与非单位 `R_gimbal2imubody`）`1440×1080` 合成 `--mode=all` 闭环精度（内参 `<1%`、`R` `<0.15°`、`t` `<5mm`）与原注释无损写回自检 |
 | `gimbal_latency` | `tests/gimbal_latency_test.py build/gimbal_test` | 虚拟串口高帧率下 RX/TX 统计与延迟回归 |
 | `release_packager` | `python3 -m unittest discover -s tests -p test_package_release.py` | 校验发布包与提交的一致性、文件扫描、摘要与导出回滚。安装 Python 即可运行，无需启用硬件构建。 |
 | `split_video_files` | `python3 tests/test_split_video.py build/split_video` | 使用 FFmpeg 合成视频核对每帧画面与对应文本，并验证失败时保护旧输出。 |
@@ -160,7 +161,7 @@ ctest --test-dir build --output-on-failure
 
 ---
 
-## 第 3 章：`scripts/` 目录全部 6 个脚本逐一详解手册
+## 第 3 章：`scripts/` 目录全部 7 个脚本逐一详解手册
 
 ### 3.1 `scripts/bootstrap.sh` — 一键自举总入口
 
@@ -225,10 +226,11 @@ ctest --test-dir build --output-on-failure
    | 参数 / 子命令 | 说明 |
    |---|---|
    | `-h`, `--help` | 显示用法 |
-   | `--list` | 中文打印 11 个常用实车工具速查列表 |
+   | `--list` | 中文打印 12 个常用实车工具速查列表（含 `auto_calibrate_camera`） |
    | `--env` | 打印解析后的 `SP_ROOT`、`BIN_DIR`、`MVCAM_COMMON_RUNENV`、`OPENVINO_RUNTIME_DIR`、`LD_LIBRARY_PATH` |
    | `--check` | 遍历 `BIN_DIR` 下全部 ELF 可执行程序执行 `ldd` 检查（要求 0 处 `not found`），并运行 `gimbal_serial_test --self-test` |
    | `self_check [args...]` | 转发至 `./scripts/self_check.sh` |
+   | `auto_calibrate [args...]` | 转发至 `./scripts/auto_calibrate.sh`（棋盘格自主相机内参标定） |
    | `<program_or_cmd> [args...]` | 若命中 `$BIN_DIR/<program>` 则以配置好的环境 `exec` 启动；否则作为普通系统命令执行（如 `ctest`） |
 
 4. **环境变量与退出码**：
@@ -312,7 +314,7 @@ ctest --test-dir build --output-on-failure
 1. **功能定位与适用场景**：调用 `tools/package_release.py`，在本地可复现产出两套发行归档（源码自行编译版 + Ubuntu 24.04 x86_64 免编译可执行版），或导出用于推送 `final-prebuilt-ubuntu24.04-x86_64` GitHub 分支的洁净预编译工作树。
 2. **内部执行流程与四大硬门禁**：
    - **门禁 1**：调用 `tools/check_tuned_sources.py --standalone` 核验所有受控文件 SHA-256；
-   - **门禁 2（构建预编译版时）**：在 `/tmp` 隔离目录中用 `-ffile-prefix-map` + `-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON` + `$ORIGIN/...` 相对 RPATH 编译，严格校验产出全部 **28 个**预期 ELF 可执行文件；
+   - **门禁 2（构建预编译版时）**：在 `/tmp` 隔离目录中用 `-ffile-prefix-map` + `-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON` + `$ORIGIN/...` 相对 RPATH 编译，严格校验产出全部 **29 个**预期 ELF 可执行文件；
    - **门禁 3**：扫描全部文本与 ELF 二进制字节流，拦截任何 `/home/<user>`、私钥头、`*.local.*`、具体 `/dev/serial/by-id/*` 及私有 RFC1918 IP；
    - **门禁 4**：校验全部单文件体积严格 `< 95 MiB`，保证满足 GitHub 100 MiB 单文件上限；
    - 自动采集宿主机精确环境基线生成 `BUILD_METADATA.json` 与 `RUNTIME_ENVIRONMENT.md`，写出确定性 `.tar.gz`、`.sha256` 与 `RELEASE_MANIFEST.json`。
@@ -338,11 +340,64 @@ ctest --test-dir build --output-on-failure
 
 ---
 
-## 第 4 章：实车联调标准工作流、本地配置隔离与源码完整性校验
+### 3.7 `scripts/auto_calibrate.sh` — 棋盘格相机内参 + 手眼外参全流程自主标定入口
+
+1. **功能定位与适用场景**：面向装车连接相机与电控云台串口（IMU）状态下，**一行命令、零按键操作自动完成“阶段 1 相机内参标定 + 阶段 2 相机-云台手眼外参标定”并将全部标定参数与中文诊断注释无损原位写回 YAML**。同时也支持 `--no-gimbal`（无需连接串口，仅标内参）与 `--mode=handeye`（复用已有内参，仅重标手眼外参）。
+2. **内部执行流程与多重几何质量门限**：
+   - 自动切换工作目录至 `SP_ROOT`，内置与 `sp_run.sh` 完全一致的海康 `/opt/MVS/lib/64` 动态库严格前置优先级（自动剥离旧版 `io/hikrobot/lib/amd64` 干扰并导出 `MVCAM_COMMON_RUNENV`）及 OpenVINO + TBB 运行时路径，调用 `auto_calibrate_camera`；
+   - **阶段 1/2（相机内参采样与先行落盘）**：移动并 `20°~45°` 倾斜棋盘格，经 `cv::findChessboardCornersSB`（回退 `findChessboardCorners + cornerSubPix`）、**连续 4 帧位移 `< 1.5 px` 防运动模糊门限**与**7 维位姿特征欧氏距离 `>= 0.11` + `0.45 s` 冷却去重门限**采满样本后，用 `cv::CALIB_FIX_K3` 解算并**先行原子写回** `camera_matrix`、`distort_coeffs` 与 `# 重投影误差: X.XXXXpx`（确保阶段 2 即使中断也不丢失内参成果）；
+   - **阶段 2/2（装车手眼外参采样与防退化解算）**：留出 `2.0 s` 准备期提示操作者**将棋盘格固定摆放不动**并缓慢转动云台，严格执行四重防呆保障：
+     1. **相机 + IMU 双重静止门限**：连续 `4` 帧同时满足角点帧间平均位移 `< 1.2 px` 且 `gimbal.q(timestamp)` 帧间姿态角变化 `< 0.15 deg` 才抓拍，彻底消除相机-串口微秒/毫秒级同步残差与运动模糊；
+     2. **双轴旋转激励与可观性门限**：相邻样本云台旋转角步进 `>= 3.5 deg`，HUD 实时展示 `R_gimbal2imubody` 变换后的云台 `yaw / pitch / roll` 与跨 $\pm 180^\circ$ 安全的 `ΔYaw`、`ΔPitch` 跨度，强制要求 **`ΔYaw >= 8.0 deg` 且 `ΔPitch >= 5.0 deg`**（防止 `AX=XB` 单轴退化，缺失哪一轴实时提示补转哪一轴）；
+     3. **偶对称棋盘格 180° 刚体方向锁定与仓库坐标系精确对齐**：当 `|roll| < 75°` 时强制首行向量 `dx > 0`（反之整表 `std::reverse`，对应板面内 $\det=+1$ 的精确 $180^\circ$ 刚体旋转而非镜像，杜绝偶对称棋盘格 $R_z(180^\circ)$ 跳变）；在中心化 $Z=0$ 平面 `P_std` 上调用 `SOLVEPNP_IPPE + solvePnPRefineLM` 后经正交矩阵 $R_{\text{std}\leftarrow\text{board}}=\begin{bmatrix}0&-1&0\\0&0&-1\\1&0&0\end{bmatrix}$ ($\det=+1$) 转换至仓库标定板系 `P_board`；
+     4. **双求解器交叉校验与标定板位移门禁**：调用 `cv::calibrateRobotWorldHandEye` 解算 `R_camera2gimbal`、`t_camera2gimbal`（m）及相机/标定板诊断偏角，同时用 `cv::calibrateHandEye` 交叉校验旋转一致性（`< 3.0 deg`）并核算全部采样帧下世界系标定板原点位置标准差 `board_pos_rms <= 0.05 m`，通过后原位保留注释原子写回全部外参与 3 行中文诊断注释。
+3. **完整命令行参数表（注意棋盘格“内角点”与方格间距要求）**：
+
+   > **棋盘格 `<cols>x<rows>` 与 `<square_mm>` 说明**：
+   > 1. `<cols>x<rows>` 指**黑白方格内部交点的列数 × 行数**（即 `方格列数 - 1` × `方格行数 - 1`），例如 12×9 方格棋盘应填 `11x8`。
+   > 2. 在默认 `--mode=all` 或 `--mode=handeye` 下，手眼平移向量 `t_camera2gimbal`（单位：米）直接取决于标定板物理尺寸，**必须显式提供第 3 位置参数 `<square_mm>`（或 `--square-mm=<float>`）**；仅在 `--mode=intrinsics` / `--no-gimbal` 纯内参模式下可省略（默认 `20.0`）。
+
+   | 参数 | 默认值 | 说明 |
+   |---|---|---|
+   | `<config.yaml> <cols>x<rows> [square_mm]` | 必选（`--self-test` 除外） | 目标 YAML、内角点列×行及方格边长 mm（`all`/`handeye` 模式必传 `square_mm`） |
+   | `--mode=<all\|intrinsics\|handeye>` | `all` | `all` 两阶段全标定；`intrinsics` 仅内参；`handeye` 仅手眼外参 |
+   | `--no-gimbal` | 关 | 自动切为 `intrinsics` 纯内参模式，不连接云台串口 |
+   | `--square-mm=<float>` | 纯内参默认 `20.0` | 棋盘格单格物理边长（mm），等效于第 3 位置参数 |
+   | `--samples=<int>` / `--min-samples=<int>` | `18` / `8` | 阶段 1（内参）目标采样帧数与允许提前解算最少帧数 |
+   | `--max-error-px=<float>` | `2.0` | 最大允许平均重投影误差（px），超限拒绝修改原 YAML |
+   | `--handeye-samples=<int>` / `--min-handeye-samples=<int>` | `15` / `8` | 阶段 2（手眼）目标采样帧数与最少帧数 |
+   | `--min-gimbal-step-deg=<float>` | `3.5` | 阶段 2 相邻采样云台最小旋转角距离（deg） |
+   | `--min-yaw-span-deg=<float>` / `--min-pitch-span-deg=<float>` | `8.0` / `5.0` | 阶段 2 强制要求的云台双轴最小覆盖张角（deg） |
+   | `--max-board-pos-rms-m=<float>` | `0.05` | 阶段 2 世界系标定板原点位置标准差上限（m） |
+   | `--prep-sec=<float>` | `2.0` | 实机 `--mode=all` 下阶段 1 到阶段 2 的固定标定板准备倒计时（s） |
+   | `--headless` | `DISPLAY` 为空时自动开启 | 无窗口自动采集模式（每 2 秒在终端打印采样与云台角度提示） |
+   | `--images-dir=<dir>` / `--handeye-images-dir=<dir>` | 无 | 离线图片目录模式（手眼阶段自动读取同名 `<stem>.txt` 的 `w x y z` 四元数） |
+   | `--save-images=<dir>` | 无 | 将采中的原图（及手眼 `<idx>.txt` 四元数）落盘保存至指定目录 |
+   | `--self-test` | 关 | 15 视角内参 + 15 姿态手眼（`1440×1080` 合成真值）完整 `--mode=all` 闭环精度与无损写回自检 |
+   | `-h`, `--help` | - | 打印中英文参数说明并退出 |
+
+4. **环境变量与退出码**：
+   - 环境变量：与 `sp_run.sh` 共享 `SP_BIN_DIR`、`SP_PREFER_BUNDLED_RUNTIME`、`MVS_LIB_ROOT`、`OpenVINO_DIR`、`DISPLAY` / `WAYLAND_DISPLAY`。
+   - 退出码：`0` 全流程写回成功或 `--self-test` 通过；`1` 参数缺失、样本或双轴张角不足、误差超限或按 `q` 中止（失败环节绝不污染原 YAML，且阶段 2 中止不影响阶段 1 已落盘的内参）。
+5. **典型实战示例**：
+   ```bash
+   ./scripts/auto_calibrate.sh configs/standard3.local.yaml 11x8 25
+   ./scripts/auto_calibrate.sh configs/standard3.local.yaml 11x8 --no-gimbal
+   ./scripts/auto_calibrate.sh configs/standard3.local.yaml 11x8 25 --mode=handeye
+   ./scripts/auto_calibrate.sh --self-test
+   ```
+
+---
+
+## 第 4 章：实车联调标准工作流、高帧率参数与源码完整性校验
 
 1. **本地配置严格隔离**：实车串口路径、相机内参矩阵与手眼外参保存在 `configs/*.local.yaml`（已被 `.gitignore` 排除），**切勿**将现场参数、串口序列号或个人路径写入公共模板 `configs/standard3.yaml` 或提交至 Git。
 2. **源码清单校验**：修改受控文件后，必须同步更新 `docs/source-manifest.json`（按文件名字典序排列 SHA-256），并运行以下命令确认无意外篡改：
    ```bash
    python3 tools/check_tuned_sources.py
    ```
-3. **上车调试与算法原理**：日常上车按 `self_check.sh --live` → `main_logic_test --no-gimbal` → `tracking_test`（禁发射纯跟踪）→ `standard_mpc` 顺序逐级推进，算法细节与源码接口详见 [核心主逻辑与算法详解](MAIN_LOGIC.md)。
+3. **高帧率无损运行时配置项（`configs/*.yaml`）**：
+   - `async_infer`（布尔值，默认 `true`）：启用双独立输入缓冲 + 双 `ov::InferRequest` 严格 FIFO 乒乓异步推理流水线，使第 $k$ 帧 OpenVINO 推理与第 $k-1$ 帧后处理 / 传统灯条精修 / `Solver` PnP / `Tracker` EKF 并行重叠，且严格在取出第 $k-1$ 帧时绑定对应时间戳云台姿态 `gimbal.q(t_{k-1})`（设为 `false` 则退回单帧同步 `detect()`）；
+   - `reuse_infer_request`（布尔值，默认 `true`）：复用预分配缩放缓冲与 `InferRequest`，避免逐帧堆内存分配；
+   - `enable_recorder`（布尔值，`standard_mpc` 默认 `false`）：控制 `standard_mpc` 是否启动 30fps MJPG `Recorder` 后台写盘线程；正式上场默认关闭以释放 CPU 算力，需录制赛场 `AVI+TXT` 离线复盘素材时设为 `true`。
+4. **上车调试与算法原理**：日常上车按 `auto_calibrate.sh <cfg> 11x8 <square_mm>`（装车一键标定内参 + 手眼外参）→ `self_check.sh --live` → `main_logic_test --no-gimbal` → `tracking_test`（禁发射纯跟踪）→ `standard_mpc` 顺序逐级推进，算法细节与源码接口详见 [核心主逻辑与算法详解](MAIN_LOGIC.md)。

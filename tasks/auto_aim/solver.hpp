@@ -30,10 +30,16 @@ public:
 private:
   cv::Mat camera_matrix_;
   cv::Mat distort_coeffs_;
+  double fx_ = 0.0, fy_ = 0.0, cx_ = 0.0, cy_ = 0.0;
+  double k1_ = 0.0, k2_ = 0.0, p1_ = 0.0, p2_ = 0.0, k3_ = 0.0;
   Eigen::Matrix3d R_gimbal2imubody_;
   Eigen::Matrix3d R_camera2gimbal_;
   Eigen::Vector3d t_camera2gimbal_;
   Eigen::Matrix3d R_gimbal2world_;
+
+  double eigen_reprojection_error(
+    const Eigen::Matrix3d & R_c2w_T, const Eigen::Vector3d & t_cam, const Armor & armor,
+    double yaw, double sin_pitch, double cos_pitch, double half_width) const;
 
   void optimize_yaw(Armor & armor) const;
 

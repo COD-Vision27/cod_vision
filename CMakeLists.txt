@@ -71,6 +71,7 @@ if(SP_BUILD_HARDWARE)
   sp_hardware_program(main_logic_test src/main_logic_test.cpp)
   sp_hardware_program(tracking_test src/tracking_test.cpp)
   sp_hardware_program(capture calibration/capture.cpp)
+  sp_hardware_program(auto_calibrate_camera calibration/auto_calibrate_camera.cpp)
   foreach(name camera_detect_test camera_test camera_thread_test fire_test multi_usbcamera_test
       usbcamera_detect_test usbcamera_test handeye_test dm_test gimbal_test gimbal_serial_test
       planner_test gimbal_protocol_test)
@@ -91,6 +92,9 @@ if(SP_BUILD_HARDWARE)
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 30)
   add_test(NAME tracking_test_selftest COMMAND tracking_test --self-test)
   set_tests_properties(tracking_test_selftest PROPERTIES
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 30)
+  add_test(NAME auto_calibrate_selftest COMMAND auto_calibrate_camera --self-test)
+  set_tests_properties(auto_calibrate_selftest PROPERTIES
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} TIMEOUT 30)
   if(Python3_Interpreter_FOUND)
     add_test(NAME gimbal_latency COMMAND ${Python3_EXECUTABLE}

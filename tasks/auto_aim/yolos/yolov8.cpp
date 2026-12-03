@@ -20,109 +20,19 @@ YOLOV8::YOLOV8(const std::string & config_path, bool debug)
 
   model_path_ = yaml["yolov8_model_path"].as<std::string>();
   device_ = yaml["device"].as<std::string>();
-  reuse_infer_request_ = yaml["reuse_infer_request"].as<bool>(false);
+  const bool reuse_infer_request = yaml["reuse_infer_request"].as<bool>(true);
   min_confidence_ = yaml["min_confidence"].as<double>();
-  int x = 0, y = 0, width = 0, height = 0;
-  x = yaml["roi"]["x"].as<int>();
-  y = yaml["roi"]["y"].as<int>();
-  width = yaml["roi"]["width"].as<int>();
-  height = yaml["roi"]["height"].as<int>();
-  use_roi_ = yaml["use_roi"].as<bool>();
-  roi_ = cv::Rect(x, y, width, height);
+  const int x = yaml["roi"]["x"].as<int>();
+  const int y = yaml["roi"]["y"].as<int>();
+  const int width = yaml["roi"]["width"].as<int>();
+  const int height = yaml["roi"]["height"].as<int>();
+  const bool use_roi = yaml["use_roi"].as<bool>();
   offset_ = cv::Point2f(x, y);
 
-  auto model = core_.read_model(model_path_);
-  ov::preprocess::PrePostProcessor ppp(model);
-  auto & input = ppp.input();
-
-  input.tensor()
-    .set_element_type(ov::element::u8)
-    .set_shape({1, 416, 416, 3})
-    .set_layout("NHWC")
-    .set_color_format(ov::preprocess::ColorFormat::BGR);
-
-  input.model().set_layout("NCHW");
-
-  input.preprocess()
-    .convert_element_type(ov::element::f32)
-    .convert_color(ov::preprocess::ColorFormat::RGB)
-    .scale(255.0);
-
-  // TODO: ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY)
-  model = ppp.build();
-  ov::AnyMap properties{{ov::hint::performance_mode.name(), ov::hint::PerformanceMode::LATENCY}};
   const int infer_threads = yaml["inference_num_threads"].as<int>(0);
-  if (infer_threads < 0 || infer_threads > 256)
-    throw std::invalid_argument("inference_num_threads must be in [0,256] (0 = OpenVINO default)");
-  if (infer_threads > 0) {
-    bool supports_threads = false;
-    try {
-      const auto supported = core_.get_property(device_, ov::supported_properties);
-      for (const auto & prop : supported) {
-        if (prop == ov::inference_num_threads.name() && prop.is_mutable()) {
-          supports_threads = true;
-          break;
-        }
-      }
-    } catch (const std::exception &) {
-      supports_threads = (device_.rfind("CPU", 0) == 0);
-    }
-    if (supports_threads) {
-      properties[ov::inference_num_threads.name()] = infer_threads;
-    } else {
-      tools::logger()->info(
-        "[YOLOV8] Device '{}' does not support inference_num_threads={}; ignoring CPU thread property.",
-        device_, infer_threads);
-    }
-  }
-  compiled_model_ = core_.compile_model(model, device_, properties);
-  if (reuse_infer_request_) infer_request_ = compiled_model_.create_infer_request();
-}
-
-std::vector<Armor> YOLOV8::detect(const cv::Mat & raw_img, int frame_count)
-{
-  if (raw_img.empty()) {
-    tools::logger()->warn("Empty img!, camera drop!");
-    return {};
-  }
-
-  cv::Mat bgr_img;
-  if (use_roi_) {
-    if (roi_.width == -1) {  // -1 表示该维度不裁切
-      roi_.width = raw_img.cols;
-    }
-    if (roi_.height == -1) {  // -1 表示该维度不裁切
-      roi_.height = raw_img.rows;
-    }
-    bgr_img = raw_img(roi_);
-  } else {
-    bgr_img = raw_img;
-  }
-
-  auto x_scale = static_cast<double>(416) / bgr_img.rows;
-  auto y_scale = static_cast<double>(416) / bgr_img.cols;
-  auto scale = std::min(x_scale, y_scale);
-  auto h = static_cast<int>(bgr_img.rows * scale);
-  auto w = static_cast<int>(bgr_img.cols * scale);
-
-  // preproces
-  auto input = cv::Mat(416, 416, CV_8UC3, cv::Scalar(0, 0, 0));
-  auto roi = cv::Rect(0, 0, w, h);
-  cv::resize(bgr_img, input(roi), {w, h});
-  ov::Tensor input_tensor(ov::element::u8, {1, 416, 416, 3}, input.data);
-
-  /// infer
-  auto infer_request =
-    reuse_infer_request_ ? infer_request_ : compiled_model_.create_infer_request();
-  infer_request.set_input_tensor(input_tensor);
-  infer_request.infer();
-
-  // postprocess
-  auto output_tensor = infer_request.get_output_tensor();
-  auto output_shape = output_tensor.get_shape();
-  cv::Mat output(output_shape[1], output_shape[2], CV_32F, output_tensor.data());
-
-  return parse(scale, output, raw_img, frame_count);
+  pipe_.init(
+    model_path_, device_, 416, infer_threads, reuse_infer_request, use_roi,
+    cv::Rect(x, y, width, height), "YOLOV8");
 }
 
 std::vector<Armor> YOLOV8::parse(
@@ -174,7 +84,7 @@ std::vector<Armor> YOLOV8::parse(
 
   std::vector<Armor> armors;
   armors.reserve(indices.size());
-  const auto offset = use_roi_ ? offset_ : cv::Point2f{};
+  const auto offset = pipe_.use_roi ? offset_ : cv::Point2f{};
   for (int i : indices) {
     sort_keypoints(armors_key_points[i]);
     Armor armor(ids[i], confidences[i], boxes[i], std::move(armors_key_points[i]), offset);
@@ -280,9 +190,9 @@ void YOLOV8::draw_detections(
     tools::draw_text(detection, info, armor.center, {0, 255, 0});
   }
 
-  if (use_roi_) {
+  if (pipe_.use_roi) {
     cv::Scalar green(0, 255, 0);
-    cv::rectangle(detection, roi_, green, 2);
+    cv::rectangle(detection, pipe_.roi, green, 2);
   }
   cv::resize(detection, detection, {}, 0.5, 0.5);  // 显示时缩小图片尺寸
   cv::imshow("detection", detection);

@@ -1,9 +1,11 @@
 """Unit tests for dual-edition release packager, privacy/size gates, and script CLI behavior."""
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
 import importlib.util
 import json
 import multiprocessing
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -352,12 +354,95 @@ class PackageReleaseTests(unittest.TestCase):
         )
         self.assertIn('--export-prebuilt-dir', pkg_help.stdout)
 
-    def test_expected_prebuilt_executables_count_is_28(self):
-        self.assertEqual(len(pkg.EXPECTED_PREBUILT_EXECUTABLES), 28)
+    def test_expected_prebuilt_executables_count_is_29(self):
+        self.assertEqual(len(pkg.EXPECTED_PREBUILT_EXECUTABLES), 29)
+        self.assertIn('auto_calibrate_camera', pkg.EXPECTED_PREBUILT_EXECUTABLES)
         self.assertIn('standard_mpc', pkg.EXPECTED_PREBUILT_EXECUTABLES)
         self.assertIn('tracking_test', pkg.EXPECTED_PREBUILT_EXECUTABLES)
         self.assertIn('main_logic_test', pkg.EXPECTED_PREBUILT_EXECUTABLES)
         self.assertIn('gimbal_serial_test', pkg.EXPECTED_PREBUILT_EXECUTABLES)
+
+    def test_prebuilt_metadata_timestamp_is_deterministic_across_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / 'repo'
+            repo.mkdir()
+            (repo / 'hello.txt').write_text('hello\n', encoding='utf-8')
+            git(repo, 'init', '-q')
+            git(repo, 'add', 'hello.txt')
+            commit_env = {
+                **os.environ,
+                'GIT_AUTHOR_DATE': '2025-06-01T12:34:56+08:00',
+                'GIT_COMMITTER_DATE': '2025-06-01T12:34:56+08:00',
+            }
+            subprocess.check_call(
+                ['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                 'commit', '-qm', 'fixed timestamp commit'],
+                cwd=repo, env=commit_env,
+            )
+            full_sha, short_sha, commit_ts, _, _ = pkg.git_commit_info(repo)
+
+            ov_rt = base / 'ov_runtime'
+            ov_rt.mkdir()
+            (ov_rt / 'version.txt').write_text('2024.6.0\n', encoding='utf-8')
+            mvs_lib = base / 'mvs_lib'
+            (mvs_lib / '64').mkdir(parents=True)
+            (mvs_lib / '64' / 'libMvDemo.so').write_bytes(b'\x7fELFdemo')
+
+            source_entries = [{
+                'relpath': 'hello.txt',
+                'kind': 'file',
+                'path': repo / 'hello.txt',
+                'mode': 0o644,
+            }]
+
+            def fake_build_bins(entries, root, openvino_runtime, jobs, out_bin_dir):
+                out_bin_dir.mkdir(parents=True, exist_ok=True)
+                demo_bin = out_bin_dir / 'standard_mpc'
+                demo_bin.write_bytes(b'\x7fELF\x02\x01\x01\x00prebuilt-demo')
+                demo_bin.chmod(0o755)
+                return ['standard_mpc']
+
+            class FakeDateTime(datetime):
+                wall_now = datetime(2026, 1, 1, 0, 0, 1, tzinfo=timezone.utc)
+
+                @classmethod
+                def now(cls, tz=None):
+                    return cls.wall_now
+
+            shas = []
+            built_timestamps = []
+            with patch.object(pkg, 'build_relocatable_executables', side_effect=fake_build_bins), \
+                 patch.object(pkg, 'datetime', FakeDateTime):
+                for idx, wall in enumerate((
+                    datetime(2026, 1, 1, 0, 0, 1, tzinfo=timezone.utc),
+                    datetime(2027, 7, 15, 23, 59, 59, tzinfo=timezone.utc),
+                )):
+                    FakeDateTime.wall_now = wall
+                    entries, _ = pkg.build_prebuilt_entries(
+                        source_entries, repo, full_sha, short_sha,
+                        ov_rt, mvs_lib, 1, base / f'bins_{idx}',
+                    )
+                    meta_entry = next(e for e in entries if e['relpath'] == 'BUILD_METADATA.json')
+                    meta = json.loads(meta_entry['data'].decode('utf-8'))
+                    built_timestamps.append(meta['built_at_utc'])
+                    tar_path = base / f'prebuilt_{idx}.tar.gz'
+                    shas.append(
+                        pkg.write_deterministic_tar_gz(
+                            entries, 'cod_vision-final-prebuilt-ubuntu24.04-x86_64', tar_path, commit_ts
+                        )
+                    )
+
+            self.assertEqual(built_timestamps, ['2025-06-01T04:34:56Z', '2025-06-01T04:34:56Z'])
+            self.assertEqual(shas[0], shas[1])
+
+            # Without git commit metadata, fallback must stay pinned to DEFAULT_EPOCH.
+            no_git_dir = base / 'no_git'
+            no_git_dir.mkdir()
+            no_git_meta = pkg.collect_host_metadata(
+                'unknown', 'nogit', ov_rt, ['standard_mpc'], repo_root=no_git_dir
+            )
+            self.assertEqual(no_git_meta['built_at_utc'], '2023-11-14T22:13:20Z')
 
 
 if __name__ == '__main__':

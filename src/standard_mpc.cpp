@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <opencv2/opencv.hpp>
+#include <optional>
 #include <thread>
 
 #include "io/camera.hpp"
@@ -39,9 +40,12 @@ int main(int argc, char * argv[]) try
 
   tools::Exiter exiter;
   tools::Plotter plotter;
-  tools::Recorder recorder;
 
   auto yaml = YAML::LoadFile(config_path);
+  const bool enable_recorder = yaml["enable_recorder"].as<bool>(false);
+  const bool async_infer = yaml["async_infer"].as<bool>(true);
+  std::optional<tools::Recorder> recorder;
+  if (enable_recorder) recorder.emplace();
 
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);
@@ -60,20 +64,16 @@ int main(int argc, char * argv[]) try
   auto_buff::BigTarget buff_big_target;
   auto_buff::Aimer buff_aimer(config_path);
 
-  cv::Mat img;
-  Eigen::Quaterniond q;
-  std::chrono::steady_clock::time_point t;
-
   std::atomic<bool> quit = false;
 
   std::atomic<io::GimbalMode> mode{io::GimbalMode::IDLE};
   auto last_mode{io::GimbalMode::IDLE};
 
   auto plan_thread = std::thread([&]() {
-    auto t0 = std::chrono::steady_clock::now();
-    uint16_t last_bullet_count = 0;
+    auto next_tick = std::chrono::steady_clock::now();
 
     while (!quit) {
+      next_tick += 10ms;
       if (!target_queue.empty() && mode == io::GimbalMode::AUTO_AIM) {
         auto target = target_queue.front();
         auto gs = gimbal.state();
@@ -82,10 +82,13 @@ int main(int argc, char * argv[]) try
         gimbal.send(
           plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel,
           plan.pitch_acc);
-
-        std::this_thread::sleep_for(10ms);
-      } else
-        std::this_thread::sleep_for(200ms);
+      }
+      const auto now = std::chrono::steady_clock::now();
+      if (next_tick > now) {
+        std::this_thread::sleep_until(next_tick);
+      } else {
+        next_tick = now;
+      }
     }
   });
 
@@ -98,20 +101,39 @@ int main(int argc, char * argv[]) try
       last_mode = mode.load();
     }
 
+    cv::Mat img;
+    std::chrono::steady_clock::time_point t;
     camera.read(img, t);
-    auto q = gimbal.q(t);
-    auto gs = gimbal.state();
-    recorder.record(img, q, t);
-    solver.set_R_gimbal2world(q);
+
+    const auto cur_mode = mode.load();
 
     /// 自瞄
-    if (mode.load() == io::GimbalMode::AUTO_AIM) {
-      auto armors = yolo.detect(img);
-      target_queue.push(tracker.track(armors, t));
+    if (cur_mode == io::GimbalMode::AUTO_AIM) {
+      if (async_infer) {
+        if (!yolo.submit_async(img, t)) continue;
+        if (yolo.async_pending() < 2) continue;
+        auto res = yolo.pop_async();
+        if (!res.has_value()) continue;
+
+        auto q = gimbal.q(res->timestamp);
+        if (recorder) recorder->record(res->img, q, res->timestamp);
+        solver.set_R_gimbal2world(q);
+        target_queue.push(tracker.track(res->armors, res->timestamp));
+      } else {
+        auto q = gimbal.q(t);
+        if (recorder) recorder->record(img, q, t);
+        solver.set_R_gimbal2world(q);
+        auto armors = yolo.detect(img);
+        target_queue.push(tracker.track(armors, t));
+      }
     }
 
     /// 打符
-    else if (mode.load() == io::GimbalMode::SMALL_BUFF || mode.load() == io::GimbalMode::BIG_BUFF) {
+    else if (cur_mode == io::GimbalMode::SMALL_BUFF || cur_mode == io::GimbalMode::BIG_BUFF) {
+      yolo.reset_async();
+      auto q = gimbal.q(t);
+      auto gs = gimbal.state();
+      if (recorder) recorder->record(img, q, t);
       buff_solver.set_R_gimbal2world(q);
 
       auto power_runes = buff_detector.detect(img);
@@ -119,11 +141,11 @@ int main(int argc, char * argv[]) try
       buff_solver.solve(power_runes);
 
       auto_aim::Plan buff_plan;
-      if (mode.load() == io::GimbalMode::SMALL_BUFF) {
+      if (cur_mode == io::GimbalMode::SMALL_BUFF) {
         buff_small_target.get_target(power_runes, t);
         auto target_copy = buff_small_target;
         buff_plan = buff_aimer.mpc_aim(target_copy, t, gs, true);
-      } else if (mode.load() == io::GimbalMode::BIG_BUFF) {
+      } else if (cur_mode == io::GimbalMode::BIG_BUFF) {
         buff_big_target.get_target(power_runes, t);
         auto target_copy = buff_big_target;
         buff_plan = buff_aimer.mpc_aim(target_copy, t, gs, true);
@@ -132,8 +154,11 @@ int main(int argc, char * argv[]) try
         buff_plan.control, buff_plan.fire, buff_plan.yaw, buff_plan.yaw_vel, buff_plan.yaw_acc,
         buff_plan.pitch, buff_plan.pitch_vel, buff_plan.pitch_acc);
 
-    } else
+    } else {
+      yolo.reset_async();
+      if (recorder) recorder->record(img, gimbal.q(t), t);
       gimbal.send(false, false, 0, 0, 0, 0, 0, 0);
+    }
   }
 
   }

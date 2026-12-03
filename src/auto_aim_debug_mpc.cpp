@@ -1,4 +1,5 @@
 #include <fmt/core.h>
+#include <yaml-cpp/yaml.h>
 
 #include <atomic>
 #include <chrono>
@@ -37,6 +38,9 @@ int main(int argc, char * argv[]) try
     cli.printMessage();
     return 0;
   }
+
+  auto yaml = YAML::LoadFile(config_path);
+  const bool async_infer = yaml["async_infer"].as<bool>(true);
 
   io::Gimbal gimbal(config_path);
   io::Camera camera(config_path);
@@ -113,43 +117,54 @@ int main(int argc, char * argv[]) try
     }
   });
 
-  cv::Mat img;
-  std::chrono::steady_clock::time_point t;
+  auto process_frame =
+    [&](cv::Mat & frame_img, std::vector<auto_aim::Armor> & armors,
+        std::chrono::steady_clock::time_point frame_t) -> bool {
+    auto q = gimbal.q(frame_t);
+    solver.set_R_gimbal2world(q);
+    auto target = tracker.track(armors, frame_t);
+    target_queue.push(target);
+
+    if (target) {
+      // 当前帧target更新后
+      std::vector<Eigen::Vector4d> armor_xyza_list = target->armor_xyza_list();
+      for (const Eigen::Vector4d & xyza : armor_xyza_list) {
+        auto image_points =
+          solver.reproject_armor(xyza.head(3), xyza[3], target->armor_type, target->name);
+        tools::draw_points(frame_img, image_points, {0, 255, 0});
+      }
+
+      Eigen::Vector4d aim_xyza;
+      {
+        std::lock_guard<std::mutex> lock(planner_mutex);
+        aim_xyza = planner.debug_xyza;
+      }
+      auto image_points =
+        solver.reproject_armor(aim_xyza.head(3), aim_xyza[3], target->armor_type, target->name);
+      tools::draw_points(frame_img, image_points, {0, 0, 255});
+    }
+
+    cv::resize(frame_img, frame_img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸
+    cv::imshow("reprojection", frame_img);
+    auto key = cv::waitKey(1);
+    return key != 'q';
+  };
 
   try {
     while (!quit && !exiter.exit()) {
+      cv::Mat img;
+      std::chrono::steady_clock::time_point t;
       camera.read(img, t);
-      auto q = gimbal.q(t);
 
-      solver.set_R_gimbal2world(q);
-      auto armors = yolo.detect(img);
-      auto target = tracker.track(armors, t);
-      target_queue.push(target);
-
-      if (target) {
-
-        // 当前帧target更新后
-        std::vector<Eigen::Vector4d> armor_xyza_list = target->armor_xyza_list();
-        for (const Eigen::Vector4d & xyza : armor_xyza_list) {
-          auto image_points =
-            solver.reproject_armor(xyza.head(3), xyza[3], target->armor_type, target->name);
-          tools::draw_points(img, image_points, {0, 255, 0});
-        }
-
-        Eigen::Vector4d aim_xyza;
-        {
-          std::lock_guard<std::mutex> lock(planner_mutex);
-          aim_xyza = planner.debug_xyza;
-        }
-        auto image_points =
-          solver.reproject_armor(aim_xyza.head(3), aim_xyza[3], target->armor_type, target->name);
-        tools::draw_points(img, image_points, {0, 0, 255});
+      if (async_infer) {
+        if (!yolo.submit_async(img, t)) continue;
+        if (yolo.async_pending() < 2) continue;
+        auto res = yolo.pop_async();
+        if (res && !process_frame(res->img, res->armors, res->timestamp)) break;
+      } else {
+        auto armors = yolo.detect(img);
+        if (!process_frame(img, armors, t)) break;
       }
-
-      cv::resize(img, img, {}, 0.5, 0.5);  // 显示时缩小图片尺寸
-      cv::imshow("reprojection", img);
-      auto key = cv::waitKey(1);
-      if (key == 'q') break;
     }
 
   } catch (...) {

@@ -40,6 +40,7 @@
 #include <mutex>
 #include <opencv2/opencv.hpp>
 #include <optional>
+#include <queue>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -589,6 +590,7 @@ int main(int argc, char * argv[]) try
       .normalized();
 
   // Initialize core perception & planning modules (YOLO internal debug window disabled)
+  const bool async_infer = yaml["async_infer"].as<bool>(true);
   auto_aim::YOLO yolo(effective_config_path, false);
   auto_aim::Solver solver(effective_config_path);
   auto_aim::Tracker tracker(effective_config_path, solver);
@@ -761,6 +763,193 @@ int main(int argc, char * argv[]) try
       trigger, img_to_save.cols, img_to_save.rows, sz, snap_path.string());
   };
 
+  struct PendingFrameMeta
+  {
+    Eigen::Quaterniond q;
+    std::string imu_status;
+    bool use_live_gimbal = false;
+  };
+  std::queue<PendingFrameMeta> pending_meta;
+  uint64_t submitted_frames = 0;
+  bool user_quit = false;
+
+  auto consume_frame = [&](const cv::Mat & frame_img,
+                           std::chrono::steady_clock::time_point frame_ts,
+                           const PendingFrameMeta & meta,
+                           std::vector<auto_aim::Armor> & armors,
+                           double yolo_ms) -> bool {
+    Eigen::Quaterniond q = meta.q;
+    std::string imu_status_str = meta.imu_status;
+    if (meta.use_live_gimbal && gimbal) {
+      try {
+        q = gimbal->q(frame_ts);
+      } catch (const std::exception &) {
+        const auto [lq, lt] = gimbal->latest_pose();
+        q = (lt != std::chrono::steady_clock::time_point{}) ? lq : q_virtual;
+        imu_status_str = "SERIAL LIVE (POSE FALLBACK)";
+      }
+    }
+
+    const auto wall_now = std::chrono::steady_clock::now();
+    const double wall_dt = std::chrono::duration<double>(wall_now - last_frame_wall).count();
+    last_frame_wall = wall_now;
+    if (total_frames > 0 && wall_dt > 1e-5) {
+      const double inst_fps = 1.0 / wall_dt;
+      smoothed_fps = (smoothed_fps <= 0.0) ? inst_fps : (0.85 * smoothed_fps + 0.15 * inst_fps);
+    }
+
+    solver.set_R_gimbal2world(q);
+
+    // Backup raw unfiltered detections before Tracker filters by enemy_color
+    const auto detected_armors = armors;
+
+    // Adaptive enemy color selection when Tracker is lost
+    if (opts.enemy_color == "auto" && tracker.state() == "lost" && !detected_armors.empty()) {
+      const auto_aim::Armor * best_rb = nullptr;
+      for (const auto & a : detected_armors) {
+        if (a.color != auto_aim::Color::red && a.color != auto_aim::Color::blue) continue;
+        if (!best_rb ||
+            std::make_tuple(a.priority, -a.confidence) <
+              std::make_tuple(best_rb->priority, -best_rb->confidence)) {
+          best_rb = &a;
+        }
+      }
+      if (best_rb && best_rb->color != tracker.enemy_color()) {
+        tracker.set_enemy_color(best_rb->color);
+        tools::logger()->info(
+          "[main_logic_test] Auto-adapted enemy_color -> {}", color_to_str(best_rb->color));
+      }
+    }
+
+    const auto t_tr0 = std::chrono::steady_clock::now();
+    auto target = tracker.track(armors, frame_ts);
+    const auto t_tr1 = std::chrono::steady_clock::now();
+    const double tracker_ms = std::chrono::duration<double, std::milli>(t_tr1 - t_tr0).count();
+    const size_t matched_count = armors.size();
+
+    auto_aim::Plan plan_for_hud{false};
+    Eigen::Vector4d aim_xyza_for_hud = Eigen::Vector4d::Zero();
+    double planner_ms = 0.0;
+    double planner_hz = 100.0;
+    double bullet_speed_for_hud = default_bullet_speed;
+    std::array<uint8_t, 44> frame44_for_hud{};
+
+    if (offline_mode) {
+      const auto t_pl0 = std::chrono::steady_clock::now();
+      plan_for_hud = planner.plan_at(target, default_bullet_speed, frame_ts);
+      const auto t_pl1 = std::chrono::steady_clock::now();
+      planner_ms = std::chrono::duration<double, std::milli>(t_pl1 - t_pl0).count();
+      aim_xyza_for_hud = planner.debug_xyza;
+      const bool wire_fire = live_send_active ? false : plan_for_hud.fire;
+      frame44_for_hud = io::encode_vision_to_gimbal_frame(
+        yaml, plan_for_hud.control, wire_fire, plan_for_hud.yaw, plan_for_hud.yaw_vel,
+        plan_for_hud.yaw_acc, plan_for_hud.pitch, plan_for_hud.pitch_vel,
+        plan_for_hud.pitch_acc);
+    } else {
+      target_queue.push(target);
+      {
+        std::lock_guard<std::mutex> lock(plan_mutex);
+        plan_for_hud = shared_plan;
+        aim_xyza_for_hud = shared_aim_xyza;
+        planner_ms = shared_plan_ms;
+        planner_hz = shared_plan_hz;
+        bullet_speed_for_hud = shared_bullet_speed;
+        frame44_for_hud = shared_frame44;
+      }
+      // If target just appeared before 100Hz thread's next tick or just disappeared, keep HUD consistent
+      if (!target.has_value() && plan_for_hud.control) {
+        plan_for_hud = auto_aim::Plan{false};
+        frame44_for_hud =
+          io::encode_vision_to_gimbal_frame(yaml, false, false, 0, 0, 0, 0, 0, 0);
+      } else if (target.has_value() && !plan_for_hud.control) {
+        // Wait briefly (up to 12ms) on initial lock-on so HUD immediately shows live MPC output
+        std::this_thread::sleep_for(11ms);
+        std::lock_guard<std::mutex> lock(plan_mutex);
+        plan_for_hud = shared_plan;
+        aim_xyza_for_hud = shared_aim_xyza;
+        planner_ms = shared_plan_ms;
+        planner_hz = shared_plan_hz;
+        bullet_speed_for_hud = shared_bullet_speed;
+        frame44_for_hud = shared_frame44;
+      }
+    }
+
+    const std::string tr_state = tracker.state();
+    if (tr_state == "tracking") {
+      ++tracking_frames;
+      ++tracking_streak;
+    } else {
+      tracking_streak = 0;
+    }
+    if (!detected_armors.empty()) ++detected_frames;
+    if (plan_for_hud.control) ++control_frames;
+    if (plan_for_hud.fire) ++fire_frames;
+    ++total_frames;
+    sum_yolo_ms += yolo_ms;
+    sum_tracker_ms += tracker_ms;
+    sum_planner_ms += planner_ms;
+
+    HudData hud;
+    hud.imu_status = imu_status_str;
+    hud.tx_status = live_send_active ? "LIVE SEND (FIRE MASKED->0 ON WIRE)"
+                                     : "DRY-RUN (NO TX, PREVIEW PLAN)";
+    hud.enemy_color_str =
+      fmt::format("{} ({})", color_to_str(tracker.enemy_color()), opts.enemy_color);
+    hud.protocol_name = protocol_name;
+    hud.hud_pos = opts.hud_pos;
+    hud.live_send_active = live_send_active;
+    hud.uart_tx_degrees = uart_tx_degrees;
+    hud.gimbal_ypr_deg = tools::eulers(q, 2, 1, 0) * kRadToDeg;
+    hud.fps = smoothed_fps;
+    hud.yolo_ms = yolo_ms;
+    hud.tracker_ms = tracker_ms;
+    hud.planner_ms = planner_ms;
+    hud.planner_hz = planner_hz;
+    hud.tracker_state = tr_state;
+    hud.detected_count = detected_armors.size();
+    hud.matched_count = matched_count;
+    hud.target = target;
+    hud.plan = plan_for_hud;
+    hud.aim_xyza = aim_xyza_for_hud;
+    hud.bullet_speed = bullet_speed_for_hud;
+    hud.frame44 = frame44_for_hud;
+
+    cv::Mat hud_img = render_hud_frame(frame_img, detected_armors, solver, hud);
+
+    // Update best snapshot candidate (prefer settled tracking + active control + visible armor)
+    if (!opts.save_snapshot_path.empty()) {
+      int score = 1;
+      if (!detected_armors.empty()) score = 10;
+      if (target.has_value()) score = 20;
+      if (plan_for_hud.control) score = 40;
+      if (tr_state == "tracking" && plan_for_hud.control && !detected_armors.empty()) {
+        score = 100 + std::min(tracking_streak, 30) + (plan_for_hud.fire ? 5 : 0);
+      }
+      if (score >= best_snapshot_score) {
+        best_snapshot_score = score;
+        best_snapshot = hud_img.clone();
+      }
+    }
+
+    if (!opts.headless) {
+      if (!window_created) {
+        cv::namedWindow("main_logic_test", cv::WINDOW_NORMAL);
+        cv::resizeWindow("main_logic_test", hud_img.cols, hud_img.rows);
+        window_created = true;
+      }
+      cv::imshow("main_logic_test", hud_img);
+      const int key = cv::waitKey(offline_mode ? 15 : 1) & 0xFF;
+      if (key == 'q' || key == 27) {
+        user_quit = true;
+        return false;
+      }
+      if (key == 's' && !opts.save_snapshot_path.empty()) {
+        save_snapshot_file(hud_img, "manual-key-s");
+      }
+    }
+    return true;
+  };
+
   try {
     while (!exiter.exit()) {
       const auto loop_now = std::chrono::steady_clock::now();
@@ -771,8 +960,7 @@ int main(int argc, char * argv[]) try
 
       cv::Mat img;
       std::chrono::steady_clock::time_point frame_ts;
-      Eigen::Quaterniond q = q_virtual;
-      std::string imu_status_str = virtual_imu ? "NO-IMU VIRTUAL" : "SERIAL LIVE";
+      PendingFrameMeta meta{q_virtual, virtual_imu ? "NO-IMU VIRTUAL" : "SERIAL LIVE", false};
 
       if (offline_mode) {
         if (!video.read(img) || img.empty()) break;
@@ -780,188 +968,53 @@ int main(int argc, char * argv[]) try
           double t_sec = 0.0, w = 1.0, x = 0.0, y = 0.0, z = 0.0;
           if (!(imu_txt >> t_sec >> w >> x >> y >> z)) break;
           frame_ts = offline_t0 + std::chrono::microseconds(static_cast<int64_t>(t_sec * 1e6));
-          q = Eigen::Quaterniond(w, x, y, z).normalized();
-          imu_status_str = "NO-IMU VIRTUAL (IMU-TXT)";
+          meta.q = Eigen::Quaterniond(w, x, y, z).normalized();
+          meta.imu_status = "NO-IMU VIRTUAL (IMU-TXT)";
         } else {
           const double fps_cfg = std::max(1.0, video.get(cv::CAP_PROP_FPS));
           frame_ts = offline_t0 + std::chrono::microseconds(
-                                    static_cast<int64_t>((total_frames / fps_cfg) * 1e6));
+                                    static_cast<int64_t>((submitted_frames / fps_cfg) * 1e6));
         }
       } else {
         camera->read(img, frame_ts);
         if (img.empty()) continue;
-        if (gimbal) {
-          try {
-            q = gimbal->q(frame_ts);
-          } catch (const std::exception & e) {
-            const auto [lq, lt] = gimbal->latest_pose();
-            q = (lt != std::chrono::steady_clock::time_point{}) ? lq : q_virtual;
-            imu_status_str = "SERIAL LIVE (POSE FALLBACK)";
-          }
-        }
+        meta.use_live_gimbal = (gimbal != nullptr);
       }
 
-      const auto wall_now = std::chrono::steady_clock::now();
-      const double wall_dt = std::chrono::duration<double>(wall_now - last_frame_wall).count();
-      last_frame_wall = wall_now;
-      if (total_frames > 0 && wall_dt > 1e-5) {
-        const double inst_fps = 1.0 / wall_dt;
-        smoothed_fps = (smoothed_fps <= 0.0) ? inst_fps : (0.85 * smoothed_fps + 0.15 * inst_fps);
-      }
-
-      solver.set_R_gimbal2world(q);
-
-      const auto t_y0 = std::chrono::steady_clock::now();
-      auto armors = yolo.detect(img, static_cast<int>(total_frames));
-      const auto t_y1 = std::chrono::steady_clock::now();
-      const double yolo_ms = std::chrono::duration<double, std::milli>(t_y1 - t_y0).count();
-
-      // Backup raw unfiltered detections before Tracker filters by enemy_color
-      const auto detected_armors = armors;
-
-      // Adaptive enemy color selection when Tracker is lost
-      if (opts.enemy_color == "auto" && tracker.state() == "lost" && !detected_armors.empty()) {
-        const auto_aim::Armor * best_rb = nullptr;
-        for (const auto & a : detected_armors) {
-          if (a.color != auto_aim::Color::red && a.color != auto_aim::Color::blue) continue;
-          if (!best_rb ||
-              std::make_tuple(a.priority, -a.confidence) <
-                std::make_tuple(best_rb->priority, -best_rb->confidence)) {
-            best_rb = &a;
-          }
+      if (async_infer) {
+        if (yolo.submit_async(img, frame_ts, static_cast<int>(submitted_frames))) {
+          pending_meta.push(std::move(meta));
+          ++submitted_frames;
         }
-        if (best_rb && best_rb->color != tracker.enemy_color()) {
-          tracker.set_enemy_color(best_rb->color);
-          tools::logger()->info(
-            "[main_logic_test] Auto-adapted enemy_color -> {}", color_to_str(best_rb->color));
-        }
-      }
-
-      const auto t_tr0 = std::chrono::steady_clock::now();
-      auto target = tracker.track(armors, frame_ts);
-      const auto t_tr1 = std::chrono::steady_clock::now();
-      const double tracker_ms = std::chrono::duration<double, std::milli>(t_tr1 - t_tr0).count();
-      const size_t matched_count = armors.size();
-
-      auto_aim::Plan plan_for_hud{false};
-      Eigen::Vector4d aim_xyza_for_hud = Eigen::Vector4d::Zero();
-      double planner_ms = 0.0;
-      double planner_hz = 100.0;
-      double bullet_speed_for_hud = default_bullet_speed;
-      std::array<uint8_t, 44> frame44_for_hud{};
-
-      if (offline_mode) {
-        const auto t_pl0 = std::chrono::steady_clock::now();
-        plan_for_hud = planner.plan_at(target, default_bullet_speed, frame_ts);
-        const auto t_pl1 = std::chrono::steady_clock::now();
-        planner_ms = std::chrono::duration<double, std::milli>(t_pl1 - t_pl0).count();
-        aim_xyza_for_hud = planner.debug_xyza;
-        const bool wire_fire = live_send_active ? false : plan_for_hud.fire;
-        frame44_for_hud = io::encode_vision_to_gimbal_frame(
-          yaml, plan_for_hud.control, wire_fire, plan_for_hud.yaw, plan_for_hud.yaw_vel,
-          plan_for_hud.yaw_acc, plan_for_hud.pitch, plan_for_hud.pitch_vel,
-          plan_for_hud.pitch_acc);
-      } else {
-        target_queue.push(target);
-        {
-          std::lock_guard<std::mutex> lock(plan_mutex);
-          plan_for_hud = shared_plan;
-          aim_xyza_for_hud = shared_aim_xyza;
-          planner_ms = shared_plan_ms;
-          planner_hz = shared_plan_hz;
-          bullet_speed_for_hud = shared_bullet_speed;
-          frame44_for_hud = shared_frame44;
-        }
-        // If target just appeared before 100Hz thread's next tick or just disappeared, keep HUD consistent
-        if (!target.has_value() && plan_for_hud.control) {
-          plan_for_hud = auto_aim::Plan{false};
-          frame44_for_hud =
-            io::encode_vision_to_gimbal_frame(yaml, false, false, 0, 0, 0, 0, 0, 0);
-        } else if (target.has_value() && !plan_for_hud.control) {
-          // Wait briefly (up to 12ms) on initial lock-on so HUD immediately shows live MPC output
-          std::this_thread::sleep_for(11ms);
-          std::lock_guard<std::mutex> lock(plan_mutex);
-          plan_for_hud = shared_plan;
-          aim_xyza_for_hud = shared_aim_xyza;
-          planner_ms = shared_plan_ms;
-          planner_hz = shared_plan_hz;
-          bullet_speed_for_hud = shared_bullet_speed;
-          frame44_for_hud = shared_frame44;
-        }
-      }
-
-      const std::string tr_state = tracker.state();
-      if (tr_state == "tracking") {
-        ++tracking_frames;
-        ++tracking_streak;
-      } else {
-        tracking_streak = 0;
-      }
-      if (!detected_armors.empty()) ++detected_frames;
-      if (plan_for_hud.control) ++control_frames;
-      if (plan_for_hud.fire) ++fire_frames;
-      ++total_frames;
-      sum_yolo_ms += yolo_ms;
-      sum_tracker_ms += tracker_ms;
-      sum_planner_ms += planner_ms;
-
-      HudData hud;
-      hud.imu_status = imu_status_str;
-      hud.tx_status = live_send_active ? "LIVE SEND (FIRE MASKED->0 ON WIRE)"
-                                       : "DRY-RUN (NO TX, PREVIEW PLAN)";
-      hud.enemy_color_str =
-        fmt::format("{} ({})", color_to_str(tracker.enemy_color()), opts.enemy_color);
-      hud.protocol_name = protocol_name;
-      hud.hud_pos = opts.hud_pos;
-      hud.live_send_active = live_send_active;
-      hud.uart_tx_degrees = uart_tx_degrees;
-      hud.gimbal_ypr_deg = tools::eulers(q, 2, 1, 0) * kRadToDeg;
-      hud.fps = smoothed_fps;
-      hud.yolo_ms = yolo_ms;
-      hud.tracker_ms = tracker_ms;
-      hud.planner_ms = planner_ms;
-      hud.planner_hz = planner_hz;
-      hud.tracker_state = tr_state;
-      hud.detected_count = detected_armors.size();
-      hud.matched_count = matched_count;
-      hud.target = target;
-      hud.plan = plan_for_hud;
-      hud.aim_xyza = aim_xyza_for_hud;
-      hud.bullet_speed = bullet_speed_for_hud;
-      hud.frame44 = frame44_for_hud;
-
-      cv::Mat hud_img = render_hud_frame(img, detected_armors, solver, hud);
-
-      // Update best snapshot candidate (prefer settled tracking + active control + visible armor)
-      if (!opts.save_snapshot_path.empty()) {
-        int score = 1;
-        if (!detected_armors.empty()) score = 10;
-        if (target.has_value()) score = 20;
-        if (plan_for_hud.control) score = 40;
-        if (tr_state == "tracking" && plan_for_hud.control && !detected_armors.empty()) {
-          score = 100 + std::min(tracking_streak, 30) + (plan_for_hud.fire ? 5 : 0);
-        }
-        if (score >= best_snapshot_score) {
-          best_snapshot_score = score;
-          best_snapshot = hud_img.clone();
-        }
-      }
-
-      if (!opts.headless) {
-        if (!window_created) {
-          cv::namedWindow("main_logic_test", cv::WINDOW_NORMAL);
-          cv::resizeWindow("main_logic_test", hud_img.cols, hud_img.rows);
-          window_created = true;
-        }
-        cv::imshow("main_logic_test", hud_img);
-        const int key = cv::waitKey(offline_mode ? 15 : 1) & 0xFF;
-        if (key == 'q' || key == 27) {
+        if (yolo.async_pending() < 2) continue;
+        auto res = yolo.pop_async();
+        auto popped_meta = std::move(pending_meta.front());
+        pending_meta.pop();
+        if (res && !consume_frame(res->img, res->timestamp, popped_meta, res->armors, res->yolo_ms)) {
           break;
         }
-        if (key == 's' && !opts.save_snapshot_path.empty()) {
-          save_snapshot_file(hud_img, "manual-key-s");
+      } else {
+        const auto t_y0 = std::chrono::steady_clock::now();
+        auto armors = yolo.detect(img, static_cast<int>(submitted_frames++));
+        const auto t_y1 = std::chrono::steady_clock::now();
+        const double yolo_ms = std::chrono::duration<double, std::milli>(t_y1 - t_y0).count();
+        if (!consume_frame(img, frame_ts, meta, armors, yolo_ms)) {
+          break;
         }
       }
+    }
+
+    if (async_infer && !user_quit && !exiter.exit()) {
+      while (yolo.async_pending() > 0 && !pending_meta.empty()) {
+        auto res = yolo.pop_async();
+        auto popped_meta = std::move(pending_meta.front());
+        pending_meta.pop();
+        if (res && !consume_frame(res->img, res->timestamp, popped_meta, res->armors, res->yolo_ms)) {
+          break;
+        }
+      }
+    } else if (async_infer) {
+      yolo.reset_async();
     }
   } catch (...) {
     quit = true;
