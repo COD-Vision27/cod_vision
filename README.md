@@ -8,13 +8,14 @@
 
 ## 一、文档导航
 
-仓库根目录收敛为**三份核心文档**，按阅读场景分工如下：
+仓库根目录提供**四份核心文档**，按阅读场景分工如下：
 
 | 文档 | 定位与核心内容 |
 |---|---|
 | **[README.md](README.md)**（本页） | 项目总览、环境要求、编译/免编译快速上手、实车上车五步标准流程与仓库目录树 |
-| **[PROJECT_INTRODUCTION.md](PROJECT_INTRODUCTION.md)** | 项目架构、并发线程与异步流水线三不变量、相机与 44B 串口协议、YOLO/PnP/EKF/TinyMPC 核心算法、内参+手眼标定原理与核心 YAML 配置表 |
+| **[PROJECT_INTRODUCTION.md](PROJECT_INTRODUCTION.md)** | 项目架构、并发线程与异步流水线三不变量、相机与 44B 串口架构、YOLO/PnP/EKF/TinyMPC 核心算法、内参+手眼标定原理与核心 YAML 配置表 |
 | **[SCRIPTS_GUIDE.md](SCRIPTS_GUIDE.md)** | `scripts/` 全部 7 个脚本逐一详解、`tools/` 校验与打包工具、29 个可执行目标与 9 项 CTest 矩阵、CMake 构建选项与双形态发行包指南 |
+| **[SERIAL_IMU_GUIDE.md](SERIAL_IMU_GUIDE.md)** | 云台 44 字节串口通信协议（`uart44` / `quaternion44` 逐字节偏移表、C 结构体参考）、时间插值机制、串口联调命令与常见排障 |
 | **[configs/README.md](configs/README.md)** | 各模板配置文件用途与本地私有配置（`*.local.yaml`）隔离规范 |
 
 ---
@@ -141,6 +142,7 @@ cod_vision/
 ├── README.md                    # 项目首页、快速部署与实车上车五步流程（本文件）
 ├── PROJECT_INTRODUCTION.md      # 项目架构、并发流水线、核心自瞄算法与标定原理详解
 ├── SCRIPTS_GUIDE.md             # 全部脚本、工具、CMake 构建选项、CTest 与发行包手册
+├── SERIAL_IMU_GUIDE.md          # 云台 44 字节串口协议（uart44/quaternion44）与联调排障手册
 ├── CMakeLists.txt               # 顶层构建与 9 项 CTest 注册配置
 ├── LICENSE                      # 开源许可证（保留上游 TongjiSuperPower/sp_vision_25 许可）
 ├── src/                         # 实机主入口（standard_mpc、tracking_test、main_logic_test、auto_aim_debug_mpc）

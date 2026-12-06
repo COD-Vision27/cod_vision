@@ -1,6 +1,6 @@
 # 项目脚本与工具使用手册（SCRIPTS_GUIDE）
 
-[项目首页](README.md) · [核心主逻辑与算法详解](PROJECT_INTRODUCTION.md) · [配置文件说明](configs/README.md)
+[项目首页](README.md) · [核心主逻辑与算法详解](PROJECT_INTRODUCTION.md) · [44 字节串口通信手册](SERIAL_IMU_GUIDE.md) · [配置文件说明](configs/README.md)
 
 本手册覆盖 `cod_vision`（`sp_vision`）全部 7 个运维脚本、Python 工程工具、CMake 编译选项、29 个可执行目标与 9 项 CTest 回归矩阵，以及源码与免编译双形态发行包的使用与排障方法。所有命令均默认在仓库根目录执行。
 

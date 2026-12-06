@@ -1,6 +1,6 @@
 # 配置文件用途说明
 
-[项目首页](../README.md) · [项目介绍与核心主逻辑](../PROJECT_INTRODUCTION.md) · [脚本与工具使用手册](../SCRIPTS_GUIDE.md)
+[项目首页](../README.md) · [项目介绍与核心主逻辑](../PROJECT_INTRODUCTION.md) · [脚本与工具使用手册](../SCRIPTS_GUIDE.md) · [44 字节串口通信手册](../SERIAL_IMU_GUIDE.md)
 
 | 配置文件 | 用途与说明 |
 |---|---|

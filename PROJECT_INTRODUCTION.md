@@ -1,6 +1,6 @@
 # 项目介绍与核心主逻辑详解
 
-[项目首页](README.md) · [脚本与工具使用手册](SCRIPTS_GUIDE.md) · [配置文件说明](configs/README.md)
+[项目首页](README.md) · [脚本与工具使用手册](SCRIPTS_GUIDE.md) · [44 字节串口通信手册](SERIAL_IMU_GUIDE.md) · [配置文件说明](configs/README.md)
 
 本文档系统阐述 `cod_vision`（基于同济大学 [TongjiSuperPower/sp_vision_25](https://github.com/TongjiSuperPower/sp_vision_25) 重构收敛的**纯实机最终执行版本**）的软件架构、多线程实时流水线、44 字节串口通信、深度学习与空间几何解算、11 维整车旋转 EKF、双轴受约束 TinyMPC 轨迹规划、能量机关打符模块以及相机内参/手眼标定数学原理。关于一键编译、实车脚本参数与 CTest 验收矩阵，请参阅 [脚本与工具使用手册](SCRIPTS_GUIDE.md)。
 
